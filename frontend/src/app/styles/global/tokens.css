@@ -24,15 +24,19 @@
   --terminal-font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
   --radius: 6px;
   /* —— 卡片化设计系统 ——
-     宿主主题桥会覆盖 --radius（宿主设置项），因此卡片/控件的圆角使用
-     本组插件自有令牌；表面/描边全部从 --background/--foreground 混色，
-     暗色与亮色宿主自动成立，不硬编码两套配色。 */
-  --radius-xs: 6px;
-  --radius-sm: 8px;
-  --radius-control: 10px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-panel: 18px;
+     宿主主题桥把 --radius 绑定到宿主的 --radius-md（主产品圆角设置），
+     插件自有令牌全部从 --radius 派生，标签页/弹层/面板才能与 DBX 外观
+     一致。旧实现硬编码 6/8/10/12/16/18px，在紧凑宿主里明显过圆（issue #2：
+     标签页接近胶囊、弹层圆角压住下层内容）。
+     --radius-md 与宿主令牌同名：宿主会以内联令牌覆盖；这里保留静态回退值
+     而不是 calc(var(--radius)…)，否则与主题桥的 --radius:var(--radius-md)
+     构成自定义属性环，两者都会失效。 */
+  --radius-xs: max(2px, calc(var(--radius) - 3px));
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-control: calc(var(--radius) + 1px);
+  --radius-md: 6px;
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-panel: calc(var(--radius) + 4px);
   --radius-pill: 999px;
   --space-2xs: 4px;
   --space-xs: 6px;

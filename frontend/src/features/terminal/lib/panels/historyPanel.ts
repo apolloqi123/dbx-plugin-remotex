@@ -10,7 +10,8 @@ import { OVERLAY_GAP, overlayMaxHeight } from "../../../../shared/lib/overlayPla
 /** 面板单次展示的条目上限：全量历史的可视窗口足够大，超出靠继续输入收窄。 */
 export const HISTORY_PANEL_LIMIT = 50;
 
-/** 执行时间映射的容量上限（与 commandHistory 环形同额），超出按时间淘汰最旧。 */
+/** 执行时间映射的默认容量上限。实际容量跟命令环上限走（设置可配 10..1000，
+ *  调用方逐处穿参）；常量只作缺省值，避免环调大后老命令丢相对时间。 */
 export const HISTORY_TIMES_LIMIT = 100;
 
 /** 面板条目：命令文本 + 最近执行时间 + 富元数据（批 4d，Warp command search
@@ -43,6 +44,7 @@ export interface HistoryMetaRow {
   exitCode: number | null;
 }
 
+/** 富元数据映射的默认容量上限（与时间映射同款：实际容量跟命令环上限走）。 */
 export const HISTORY_META_LIMIT = 100;
 
 /** 解析持久化的元数据映射：仅保留合法键值对并按容量截断。 */
@@ -103,12 +105,14 @@ export function sanitizeHistoryTimes(raw: unknown, limit = HISTORY_TIMES_LIMIT):
     if (typeof c !== "string" || !c.trim() || typeof t !== "number" || !Number.isFinite(t) || t <= 0) continue;
     rows.push([c, t]);
   }
-  // 新记录在后（record 追加），容量淘汰取最新的 limit 条。
-  for (const [command, ts] of rows.slice(-limit)) out[command] = ts;
+  // 容量淘汰按执行时刻（不是数组顺序）：远端历史导入会插入比实时采集更旧的
+  // 时间戳，插入顺序不再等于新旧顺序。保留最新的 limit 条。
+  rows.sort((a, b) => b[1] - a[1]);
+  for (const [command, ts] of rows.slice(0, limit).reverse()) out[command] = ts;
   return out;
 }
 
-/** 记录一条执行时间：去重后追加，按时间淘汰最旧到上限。 */
+/** 记录一条执行时间：去重后追加，按执行时刻淘汰最旧到上限。 */
 export function recordHistoryTime(times: Readonly<Record<string, number>>, command: string, now: number, limit = HISTORY_TIMES_LIMIT): Record<string, number> {
   const trimmed = command.trim();
   if (!trimmed) return { ...times };
@@ -119,7 +123,10 @@ export function recordHistoryTime(times: Readonly<Record<string, number>>, comma
   next[trimmed] = now;
   const entries = Object.entries(next);
   if (entries.length <= limit) return next;
-  return Object.fromEntries(entries.slice(-limit));
+  // 淘汰按执行时刻而非插入顺序：导入的历史条目可能比实时记录更旧，插入
+  // 顺序与新旧顺序脱钩后按顺序裁会把仍在环内的老命令时间误删。
+  entries.sort((a, b) => b[1] - a[1]);
+  return Object.fromEntries(entries.slice(0, limit).reverse());
 }
 
 /** 持久化前修剪：历史环里已不存在的命令时间一并清掉。wire 形态为条目数组。 */

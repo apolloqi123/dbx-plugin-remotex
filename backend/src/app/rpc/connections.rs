@@ -80,6 +80,13 @@ impl Plugin {
                 if let Some(target) =
                     crate::sessions::local::target::LocalTarget::from_lifecycle_params(&params)?
                 {
+                    // 同一 connectionId 可能从 SSH / 非 SSH 协议改成本地 Shell：
+                    // 互斥清理旧注册表，否则 connection/protocol 仍会命中旧的
+                    // local target 或旧协议，把连接路由到错误的会话族。
+                    self.non_ssh_creds.clear_protocol(&target.id);
+                    let _ = self
+                        .runtime
+                        .block_on(self.ssh.disconnect_connection(&target.id));
                     self.ssh.store_local_target(target)?;
                     return Ok(json!({ "success": true }));
                 }
@@ -90,6 +97,14 @@ impl Plugin {
                 // 注册表，*\/start 合并（表单存了密码 = 自动登录/免密认证的
                 // 用户意图；没存则回落各自的连接弹窗）。
                 if endpoint.protocol != "ssh" {
+                    // 同一 connectionId 可能从本地 Shell / SSH 改成 RDP/VNC 等：
+                    // 两个注册表互斥，否则 connection/protocol 会优先命中旧
+                    // local target 或旧 SSH 会话，把连接路由到错误的会话族。
+                    self.ssh.drop_local_target(&endpoint.connection_id);
+                    if self.ssh.has_connection(&endpoint.connection_id) {
+                        self.runtime
+                            .block_on(self.ssh.disconnect_connection(&endpoint.connection_id))?;
+                    }
                     let connection = params.get("connection").cloned().unwrap_or(json!({}));
                     self.non_ssh_creds.store(
                         &endpoint.connection_id,
@@ -106,6 +121,12 @@ impl Plugin {
                     return Ok(json!({ "success": true }));
                 }
                 let connection = StoredConnection::from_lifecycle_params(&params)?;
+                // 同一 connectionId 可能从 RDP/VNC/本地 Shell 改成 SSH：清掉
+                // 非 SSH 注册表里残留的旧协议与本地目标，否则
+                // connection/protocol 仍回答旧协议/local，webview 会把 SSH
+                // 连接路由到错误的会话族。
+                self.non_ssh_creds.clear_protocol(&connection.id);
+                self.ssh.drop_local_target(&connection.id);
                 // A host re-push can arrive right after a deferred disconnect.
                 // Keep the live PTY when the transport identity is unchanged;
                 // changed host/port/credentials still take the fresh path.

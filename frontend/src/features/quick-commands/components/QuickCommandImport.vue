@@ -76,7 +76,7 @@ function confirmImport() {
 .qc-view-title { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
 .qc-view-title h3 { margin: 0; font-size: 13px; }
 .qc-view-title p { margin: 0; color: var(--muted-foreground); font-size: 10.5px; line-height: 1.5; }
-.qc-form { display: flex; flex-direction: column; gap: 5px; border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--card-surface); }
+.qc-form { display: flex; flex-direction: column; gap: 5px; border: 1px solid var(--border); border-radius: var(--radius-control); padding: 12px; background: var(--card-surface); }
 .quick-import-file { display: flex; align-items: center; gap: 6px; height: 28px; border: 1px dashed var(--border); border-radius: 7px; padding: 0 8px; color: var(--muted-foreground); font-size: 11px; cursor: pointer; }
 .quick-import-file:hover { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); background: var(--accent); }
 .quick-import-file svg { width: 13px; height: 13px; flex: none; }

@@ -4,12 +4,13 @@ import { randomUUID } from "../../../../shared/lib/uuid";
 import { rpc } from "../../../../shared/lib/rpc";
 import { settingsPreferences } from "../../../settings/lib/settingsPreferences";
 import {
-  mergeShellHistory,
-  parseShellHistoryText,
+  mergeShellHistoryEntries,
+  parseShellHistoryEntries,
   persistableCommandHistoryBuckets,
   pushCommandHistory,
   sanitizeCommandHistoryBuckets,
   sanitizeCommandHistoryLimit,
+  stripTruncatedShellHead,
   trimCommandHistoryBuckets,
 } from "../../lib/panels/commandHistory";
 import {
@@ -68,7 +69,7 @@ export function useCommandHistory(options: {
 
   function loadCommandHistoryTimesBuckets(): Record<string, Record<string, number>> {
     try {
-      return sanitizeHistoryTimesBuckets(JSON.parse(pluginStore.getItem(COMMAND_HISTORY_TIMES_KEY) || "null"), { legacyScope: HISTORY_SCOPE_LOCAL });
+      return sanitizeHistoryTimesBuckets(JSON.parse(pluginStore.getItem(COMMAND_HISTORY_TIMES_KEY) || "null"), { legacyScope: HISTORY_SCOPE_LOCAL }, commandHistoryLimit.value);
     } catch {
       return {};
     }
@@ -76,7 +77,7 @@ export function useCommandHistory(options: {
 
   function loadCommandHistoryMetaBuckets(): Record<string, Record<string, HistoryMetaRow>> {
     try {
-      return sanitizeHistoryMetaBuckets(JSON.parse(pluginStore.getItem(COMMAND_HISTORY_META_KEY) || "null"), { legacyScope: HISTORY_SCOPE_LOCAL });
+      return sanitizeHistoryMetaBuckets(JSON.parse(pluginStore.getItem(COMMAND_HISTORY_META_KEY) || "null"), { legacyScope: HISTORY_SCOPE_LOCAL }, commandHistoryLimit.value);
     } catch {
       return {};
     }
@@ -121,6 +122,8 @@ export function useCommandHistory(options: {
     // 为准的修剪在随后 persist 中自然跟进。
     historyBuckets.value = trimCommandHistoryBuckets(historyBuckets.value, limit);
     persistCommandHistory();
+    persistCommandHistoryTimes();
+    persistCommandHistoryMeta();
   }
 
   function persistCommandHistory() {
@@ -155,7 +158,9 @@ export function useCommandHistory(options: {
    */
   function pushTerminalCommandHistory(command: string) {
     commandHistory.value = pushCommandHistory(commandHistory.value, command, commandHistoryLimit.value);
-    commandHistoryTimes.value = recordHistoryTime(commandHistoryTimes.value, command, Date.now());
+    // 时间/元数据映射与命令环同容量（设置可配 10..1000）：固定 100 会让
+    // 调大环上限后第 101 条起的老命令丢相对时间/时长/退出码列。
+    commandHistoryTimes.value = recordHistoryTime(commandHistoryTimes.value, command, Date.now(), commandHistoryLimit.value);
     persistCommandHistory();
     persistCommandHistoryTimes();
   }
@@ -163,24 +168,36 @@ export function useCommandHistory(options: {
   /** OSC 633 D 帧归档：命令 → {时长, 退出码}，合并写（两值分帧到达），随
    *  时间映射同款存续集淘汰 + 持久化。 */
   function recordCommandExecutionMeta(command: string, patch: Partial<HistoryMetaRow>) {
-    commandHistoryMeta.value = recordHistoryMeta(commandHistoryMeta.value, command, patch, new Set(commandHistory.value));
+    commandHistoryMeta.value = recordHistoryMeta(
+      commandHistoryMeta.value,
+      command,
+      patch,
+      new Set(commandHistory.value),
+      commandHistoryLimit.value,
+    );
     persistCommandHistoryMeta();
   }
 
   // —— 远端 shell 历史导入(↑ history 面板内容对齐 shell)——插件自采集只覆盖
   // 本会话键入的命令;连接建立后经 ssh/exec(非交互通道,不进终端视图、不回显)
   // 拉取远端历史文件存量(~/.bash_history / ~/.zsh_history,HISTFILE 优先),
-  // 解析合并进命令环。成功过即不再拉;失败(超时/受限 shell/无历史文件)时移出
-  // 已加载集合,面板下次打开会再试一次——首次拉取赶上会话未就绪也不至于永远
-  // 只有本会话采集。命令兼容 BusyBox tail(无 `--` 分隔符)与未设 HISTFILE 的
-  // 非交互 shell(~ 展开回落固定文件名)。
+  // 解析合并进命令环(含历史文件自带的时间戳)。成功过即不再拉;失败(超时/
+  // 受限 shell/无历史文件)时移出已加载集合,面板下次打开会再试一次——首次
+  // 拉取赶上会话未就绪也不至于永远只有本会话采集。命令兼容 BusyBox tail
+  // (无 `--` 分隔符)与未设 HISTFILE 的非交互 shell(~ 展开回落固定文件名)。
   const remoteHistoryLoadedSessions = new Set<string>();
 
   async function loadRemoteShellHistory(sessionId: string) {
     if (!sessionId || remoteHistoryLoadedSessions.has(sessionId)) return;
     remoteHistoryLoadedSessions.add(sessionId);
     try {
-      const command = `for f in "$HISTFILE" ~/.bash_history ~/.zsh_history ~/.zhistory; do [ -f "$f" ] && { tail -n ${REMOTE_HISTORY_FETCH_LIMIT} "$f"; break; }; done`;
+      // 作用域在 await 前锁定：拉取期间切连接时结果仍落回发起时的桶，不会把
+      // 远端历史串进新连接的条目里。读取放在 try 内：late 绑定异常时同样走
+      // 失败清理，不留下「已加载」假标记。
+      const scope = historyScope.value;
+      // 多取一行再丢首行：tail 从文件中间截断时首行是半条命令，直接合并会
+      // 得到一条缺前半截的坏记录（文件尾部才是最新，丢最旧的半条无损失）。
+      const command = `for f in "$HISTFILE" ~/.bash_history ~/.zsh_history ~/.zhistory; do [ -f "$f" ] && { tail -n ${REMOTE_HISTORY_FETCH_LIMIT + 1} "$f"; break; }; done`;
       const result = await rpc<{ success: boolean; output?: string; exitCode?: number }>("ssh/exec", {
         sessionId,
         execId: randomUUID(),
@@ -191,13 +208,43 @@ export function useCommandHistory(options: {
         remoteHistoryLoadedSessions.delete(sessionId);
         return;
       }
-      const shellLines = parseShellHistoryText(result.output);
-      if (!shellLines.length) {
+      const rawLines = result.output.replace(/\r\n/g, "\n").split("\n");
+      if (rawLines.length && rawLines[rawLines.length - 1] === "") rawLines.pop();
+      const lines =
+        rawLines.length > REMOTE_HISTORY_FETCH_LIMIT ? stripTruncatedShellHead(rawLines) : rawLines;
+      const entries = parseShellHistoryEntries(lines.join("\n"));
+      if (!entries.length) {
         remoteHistoryLoadedSessions.delete(sessionId);
         return;
       }
-      commandHistory.value = mergeShellHistory(commandHistory.value, shellLines, commandHistoryLimit.value);
-      persistCommandHistory();
+      const currentCommands = historyBuckets.value[scope] ?? [];
+      const merged = mergeShellHistoryEntries(currentCommands, entries, commandHistoryLimit.value);
+      // 先写时间映射再写命令环：面板开启时的就地刷新由命令环变化触发，顺序
+      // 反了会先渲染一批「无相对时间」的新条目（直到下次重过滤才补上）。
+      // 历史文件自带时间戳（zsh EXTENDED_HISTORY / bash HISTTIMEFORMAT）补进
+      // 时间映射：面板相对时间不再只覆盖本插件会话期间执行的命令。取较新的
+      // 执行时刻（同一命令可能在其他 shell 里更晚执行过），但拒绝远端时钟
+      // 显著超前的时间戳（超前值会让相对时间永远显示为「无」）。
+      const now = Date.now();
+      const currentTimes = historyTimeBuckets.value[scope] ?? {};
+      const nextTimes = { ...currentTimes };
+      let timesChanged = false;
+      for (const [entryCommand, ts] of Object.entries(merged.times)) {
+        if (ts > now + 60_000) continue;
+        const previous = nextTimes[entryCommand];
+        if (previous === undefined || ts > previous) {
+          nextTimes[entryCommand] = ts;
+          timesChanged = true;
+        }
+      }
+      if (timesChanged) historyTimeBuckets.value = { ...historyTimeBuckets.value, [scope]: nextTimes };
+      // 环满时合并只换条目、长度不变：逐项比对，别用长度判断是否要落盘。
+      const ringChanged =
+        merged.commands.length !== currentCommands.length ||
+        merged.commands.some((command, index) => command !== currentCommands[index]);
+      if (ringChanged) historyBuckets.value = { ...historyBuckets.value, [scope]: merged.commands };
+      if (ringChanged) persistCommandHistory();
+      if (timesChanged) persistCommandHistoryTimes();
     } catch {
       // 通道不可用/超时:静默降级;移出集合允许面板下次打开时重试。
       remoteHistoryLoadedSessions.delete(sessionId);

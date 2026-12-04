@@ -131,7 +131,7 @@
   height: 32px;
   padding: 0 8px 0 10px;
   border: 1px solid var(--settings-hairline);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: color-mix(in srgb, var(--card-surface-inset) 82%, transparent);
   cursor: text;
   transition:
@@ -296,7 +296,7 @@
   gap: 8px;
   height: 34px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   padding: 0 8px;
   background: transparent;
   color: color-mix(in srgb, var(--foreground) 70%, var(--muted-foreground));
@@ -453,7 +453,7 @@
   width: 34px;
   height: 34px;
   border: 1px solid color-mix(in srgb, var(--hero-tone, var(--settings-accent)) 26%, transparent);
-  border-radius: 11px;
+  border-radius: var(--radius-control);
   background: color-mix(in srgb, var(--hero-tone, var(--settings-accent)) 13%, transparent);
   color: var(--hero-tone, var(--settings-accent));
   box-shadow: inset 0 1px 0 rgb(255 255 255/7%);
@@ -630,7 +630,7 @@
   gap: 10px;
   margin: 3px 0;
   border: 1px solid var(--settings-hairline);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   padding: 9px 12px;
   background: color-mix(in srgb, var(--card-surface-inset) 56%, transparent);
   color: var(--settings-ink);

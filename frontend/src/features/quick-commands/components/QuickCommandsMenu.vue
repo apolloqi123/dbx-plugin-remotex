@@ -175,7 +175,7 @@ defineExpose({ open, close });
 </template>
 
 <style scoped>
-.qc-context-menu { position: fixed; z-index: 80; display: flex; width: 232px; flex-direction: column; gap: 1px; border: 1px solid var(--border); border-radius: 10px; padding: 5px; background: var(--popover, var(--card-surface)); color: var(--foreground); box-shadow: 0 14px 38px color-mix(in srgb, #000 42%, transparent); }
+.qc-context-menu { position: fixed; z-index: 80; display: flex; width: 232px; flex-direction: column; gap: 1px; border: 1px solid var(--border); border-radius: var(--radius-control); padding: 5px; background: var(--popover, var(--card-surface)); color: var(--foreground); box-shadow: 0 14px 38px color-mix(in srgb, #000 42%, transparent); }
 .qc-menu-item { display: flex; align-items: center; gap: 8px; height: 30px; border: 0; border-radius: 7px; padding: 0 8px; background: transparent; color: var(--foreground); font-size: 12px; text-align: left; cursor: pointer; }
 .qc-menu-item svg { width: 14px; height: 14px; flex: 0 0 14px; color: var(--muted-foreground); }
 .qc-menu-item:hover:not(:disabled), .qc-menu-item:focus-visible { background: var(--accent); outline: none; }

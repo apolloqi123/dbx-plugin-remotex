@@ -27,7 +27,7 @@
 .qc-tool svg { width: 14px; height: 14px; }
 
 /* —— 树：分组行 / 连接线 / 命令行 —— */
-.qc-tree { min-height: 120px; flex: 1 1 auto; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; padding: 4px; background: var(--card-surface); }
+.qc-tree { min-height: 120px; flex: 1 1 auto; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-control); padding: 4px; background: var(--card-surface); }
 .qc-group { display: flex; flex-direction: column; }
 .qc-group + .qc-group { margin-top: 1px; }
 .qc-group-row { display: flex; align-items: center; gap: 2px; height: 26px; border: 1px solid transparent; border-radius: 8px; padding: 0 5px; color: var(--foreground); transition: background 100ms ease, border-color 100ms ease; }
@@ -61,7 +61,7 @@
 
 /* —— 空态 —— */
 .qc-empty { display: flex; min-height: 220px; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted-foreground); text-align: center; }
-.qc-empty-icon { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 13px; background: var(--tone-emerald-soft); color: var(--tone-emerald); }
+.qc-empty-icon { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: var(--radius-control); background: var(--tone-emerald-soft); color: var(--tone-emerald); }
 .qc-empty-icon svg { width: 22px; height: 22px; }
 .qc-empty strong { color: var(--foreground); font-size: 13px; }
 .qc-empty p { max-width: 280px; margin: 0; font-size: 11px; line-height: 1.55; }

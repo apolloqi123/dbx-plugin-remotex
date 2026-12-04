@@ -280,7 +280,7 @@ function download() {
   height: min(640px, 86vh);
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-panel);
   background: var(--popover);
   color: var(--foreground);
   box-shadow: 0 22px 60px color-mix(in srgb, #000 30%, transparent);

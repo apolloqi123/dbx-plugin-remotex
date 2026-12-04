@@ -1,4 +1,4 @@
-import { ref, type Ref } from "vue";
+import { getCurrentScope, onScopeDispose, ref, watch, type Ref } from "vue";
 import type { Terminal } from "@xterm/xterm";
 import type { SuggestionAnchor } from "../../../../shared/lib/overlayPlacement";
 import { extractEchoedCommand } from "../../lib/behavior/terminalEnterCapture";
@@ -89,8 +89,11 @@ export function useHistoryPanel(options: {
   const historyPanelActiveIndex = ref(0);
   const historyPanelAnchor = ref<SuggestionAnchor | null>(null);
   // 打开前的输入行快照：选中同步会改写行缓冲，取消导航（Esc / 底部再 ↓）时
-  // 原样恢复，等价 shell readline 的历史栈回退。
+  // 原样恢复，等价 shell readline 的历史栈回退。原始屏幕回显也留一份：模型
+  // 不跟踪 Alt+./Ctrl+Y 这类 readline 编辑，空历史导入回填前用它判断输入行
+  // 是否被用户动过。
   let historyPanelOriginalLine = "";
+  let historyPanelOriginalEcho: string | null = null;
 
   /** 打开门：任一浮层/alternate 屏/命令运行中/传输占用/终端交互提示待答
    *  （issue #150 及其反馈扩展，询问输入/选择场景）时不拦截 ↑。 */
@@ -134,9 +137,12 @@ export function useHistoryPanel(options: {
     // `cd blender/` 的行，补全结果被吞。以回显提取的真实行为快照；屏幕不可
     // 测时回落模型行。
     historyPanelOriginalLine = extractEchoedCommand(readEchoTextBeforeCursor(), getPendingTerminalInput()) ?? getPendingTerminalInput();
+    historyPanelOriginalEcho = readEchoTextBeforeCursor();
     syncHistoryPanelLine();
     historyPanelAnchor.value = readTerminalSuggestionAnchor();
     hideGhostSuggestion();
+    // 装配已完成，监听数据面异步变化安全（见 startHistoryWatch）。
+    startHistoryWatch();
     // 与建议/补全浮层互斥：打开时连带关闭结构化补全（含在途结果）并落输入门，
     // 后续选中回填触发的 lineChanged 重调度不再把补全菜单滑到面板之下；开启
     // 期间 onData 键入分流本就不开浮层，两侧单向互斥闭环。
@@ -151,6 +157,7 @@ export function useHistoryPanel(options: {
     historyPanelEntries.value = [];
     historyPanelActiveIndex.value = 0;
     historyPanelAnchor.value = null;
+    stopHistoryWatchIfIdle();
     terminalGet()?.focus();
   }
 
@@ -175,7 +182,7 @@ export function useHistoryPanel(options: {
     syncHistoryPanelLine();
   }
 
-  /** 开启期间的过滤联动:只认搜索框 query(点击聚焦后,打字即过滤;终端焦点
+  /** 面板开启期间的过滤联动:只认搜索框 query(点击聚焦后,打字即过滤;终端焦点
    *  路径的打字进命令行,不过滤);重算条目后高亮置底(最新/最相关匹配,shell ↑
    *  语义),锚点跟随光标。syncLine 仅搜索框驱动的重过滤置真——高亮变化同步进
    *  输入行;终端 onData 的无参重算路径不改行(用户正在终端打字,行内容不归
@@ -188,6 +195,51 @@ export function useHistoryPanel(options: {
     historyPanelAnchor.value = readTerminalSuggestionAnchor();
     if (syncLine) syncHistoryPanelLine();
   }
+
+  /** 数据面异步变化（首次打开触发的远端 shell 历史导入）后的就地刷新：重算
+   *  条目但保持当前高亮项（按命令文本重定位）与输入行不动——导入前用户可能
+   *  已经在翻旧条目，不能把选中项重置回最新一条、也不能改写他正在编辑的行。 */
+  function refreshHistoryPanelEntries() {
+    if (!historyPanelOpen.value) return;
+    const hadEntries = historyPanelEntries.value.length > 0;
+    const activeCommand = historyPanelEntries.value[historyPanelActiveIndex.value]?.command;
+    const next = decorateHistoryEntries(filterHistoryEntries(commandHistory(), historyPanelQuery.value), commandHistoryTimes(), commandHistoryMeta());
+    historyPanelEntries.value = next;
+    const kept = activeCommand ? next.findIndex((entry) => entry.command === activeCommand) : -1;
+    historyPanelActiveIndex.value = clampHistoryPanelIndex(kept >= 0 ? kept : next.length - 1, next.length);
+    historyPanelAnchor.value = readTerminalSuggestionAnchor();
+    // 打开时历史为空、输入行仍是打开前的原样：导入到达后补一次回填（等价
+    // 于「带着历史打开面板」的初始高亮，见 openHistoryPanel）。模型行不跟踪
+    // Alt+./Ctrl+Y 等 readline 编辑，所以同时对照屏幕回显：用户动过行时
+    // （模型没变但屏幕变了）不抢。
+    const screen = readEchoTextBeforeCursor();
+    const lineUntouched =
+      getPendingTerminalInput() === historyPanelOriginalLine &&
+      (screen === null || historyPanelOriginalEcho === null || screen === historyPanelOriginalEcho);
+    if (!hadEntries && next.length > 0 && lineUntouched) syncHistoryPanelLine();
+  }
+
+  // 远端历史导入在 openHistoryPanel 里异步触发；结果合并进 commandHistory 后
+  // 面板仍开着时要即时可见（否则必须关掉重开才看得到服务器历史）。watcher
+  // 在首次打开时才创建：setup 期读 commandHistory 会经 historyScope 触达后段
+  // 才安装的 late 绑定（TDZ 保护），必须等装配完成。三个数据面都监听：导入
+  // 可能只补时间戳（命令已在环内）而不改命令环。
+  let stopHistoryWatch: (() => void) | null = null;
+  function startHistoryWatch() {
+    stopHistoryWatch?.();
+    stopHistoryWatch = watch(
+      [() => commandHistory(), () => commandHistoryTimes(), () => commandHistoryMeta()],
+      () => refreshHistoryPanelEntries(),
+      { flush: "sync" },
+    );
+  }
+  function stopHistoryWatchIfIdle() {
+    stopHistoryWatch?.();
+    stopHistoryWatch = null;
+  }
+  // 面板开着时组件卸载/HMR：watcher 不随 setup 的 effect scope 自动回收（它
+  // 是打开事件里创建的），显式挂到作用域清理上。
+  if (getCurrentScope()) onScopeDispose(stopHistoryWatchIfIdle);
 
   /** 点击路径的选中回填：抹掉当前行缓冲后写入命令文本，不回车（用户可再
    *  编辑/自行执行）。键盘导航路径不再经此——行内容已实时同步，Enter/Tab 在

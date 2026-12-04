@@ -157,7 +157,7 @@ function dismissAndFocus() {
   gap: 7px;
   max-width: 340px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   padding: 6px 8px;
   background: color-mix(in srgb, var(--popover) 94%, transparent);
   box-shadow: 0 6px 18px color-mix(in srgb, #000 16%, transparent);

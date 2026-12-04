@@ -105,7 +105,7 @@ function saveCommand() {
 .qc-view-title { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
 .qc-view-title h3 { margin: 0; font-size: 13px; }
 .qc-view-title p { margin: 0; color: var(--muted-foreground); font-size: 10.5px; line-height: 1.5; }
-.qc-form { display: flex; flex-direction: column; gap: 5px; border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--card-surface); }
+.qc-form { display: flex; flex-direction: column; gap: 5px; border: 1px solid var(--border); border-radius: var(--radius-control); padding: 12px; background: var(--card-surface); }
 .qc-field { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; gap: 8px; }
 .qc-field > span { color: var(--muted-foreground); font-size: 11px; }
 .qc-field-stack { grid-template-columns: minmax(0, 1fr); align-items: stretch; gap: 4px; }

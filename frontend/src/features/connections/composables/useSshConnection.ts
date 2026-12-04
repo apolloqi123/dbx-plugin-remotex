@@ -175,7 +175,10 @@ async function openSession(forceNew = false, bootRestore = false, isRetry = fals
   // 段只随 lifecycle connection/connect 走向 sidecar），SSH 形态先向 sidecar
   // 查询权威协议再路由——lifecycle 推送与 webview 创建存在固有竞态，用短重
   // 试吸收（恢复态标签的凭据重推更晚，窗口放宽到 ~5s，对齐 BOOT_RESTORE 节奏）。
-  if (connectionProtocol.value === "ssh" && connectionId.value) {
+  // 每次 open 都重新查询，而不是只在当前路由为 ssh 时查询：同一 connectionId
+  // 可能被宿主从 RDP/VNC 改成 SSH（或反向），storedConnectionProtocol 的旧值
+  // 会让缓存协议压过 sidecar 的权威答案，后端清理协议也救不回来。
+  if (connectionId.value) {
     const stored = await resolveStoredConnectionProtocol(connectionId.value, bootRestore);
     const storedProtocol = stored.protocol;
     // 权威协议写回响应式状态（storedConnectionProtocol）：路由之外的连接级

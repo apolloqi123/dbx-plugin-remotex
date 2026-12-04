@@ -4,6 +4,22 @@
 
 This file records user-facing changes for RemoteX.
 
+## [0.1.3] — 2026-12-04
+
+- 修复 RDP/VNC/Telnet 连接被当成 SSH 拨号的问题：连接表单不保存密码时，协议信息不再随凭据一起丢弃，工作台能正确路由到远程桌面（issue #1）。
+- 统一圆角与主产品外观：标签页、批量发送条、弹层、侧栏面板的圆角改为跟随宿主 `--radius` 派生，不再使用明显偏大的固定值（issue #2）。
+
+**Fixes RDP/VNC/Telnet connections being dialed as SSH when the connection form has no saved password (the protocol now survives an empty password), and scales plugin corner radii from the host `--radius` so tabs, popovers and panels match DBX instead of using oversized fixed values.**
+
+## [0.1.2] — 2026-12-02
+
+- 修复命令历史在方向键召回命令、修改后执行时丢失前半截的问题（重定向/变量/别名补齐后不再按提示符裁断）。
+- 服务器 shell 历史导入补全执行时间：zsh `EXTENDED_HISTORY` / bash `HISTTIMEFORMAT` 的时间戳会显示在历史面板；调大历史条数后时间/时长/退出码列不再缺失。
+- 修正多连接并发导入时历史串桶、`tail` 截断导入半条命令、已打开历史面板不刷新等问题。
+- 凭据/验证码/选择提示（`sudo` 密码、OTP、`y/n` 等）的应答不再写入命令历史。
+
+**Fixes command-history corruption after recalling and editing a command with ↑/↓ (redirects and variables no longer truncate the entry). Remote shell history now imports zsh/bash timestamps, history metadata stays aligned with the configurable history limit, concurrent imports are scoped to the right connection, truncated `tail` lines are dropped, and open panels refresh in place. Answers typed into password/OTP/selection prompts are never recorded.**
+
 ## [0.1.1] — 2026-11-21
 
 - 更新插件描述，增加 SFTP 管理、Docker 面板、主机监控、命令管理等功能介绍。

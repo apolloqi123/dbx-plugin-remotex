@@ -12,9 +12,7 @@ import {
   EnterLineTracker,
   acceptCommandWithContinuation,
   canCaptureEnterLine,
-  echoConfirmsLine,
-  extractDesyncedCommand,
-  extractEchoedCommand,
+  resolveEnterCommand,
 } from "../../lib/behavior/terminalEnterCapture";
 import { applyLineEditControlChar } from "../../lib/emulator/terminalLineModel";
 import { cursorAbsoluteRow } from "../../lib/emulator/terminalAnchor";
@@ -215,13 +213,23 @@ function routeTerminalData(data: string) {
 const enterLineTracker = new EnterLineTracker();
 // 反斜杠续行草稿（多行命令）：暂存去续行反斜杠的前段，下一行回车拼接。
 let pendingContinuation = "";
+// 会整体改写行内容的未认领控制字节：Ctrl+P/N（历史召回）、Ctrl+R/S（反向/
+// 正向搜索）、Ctrl+K（删至行尾）、Ctrl+D（删光标字符）、Ctrl+Y（粘贴）、
+// Ctrl+T（换位）、Ctrl+_（undo）、Ctrl+X（revert 前缀）。Ctrl+A/E/B/F/L 只
+// 移动光标/清屏，行文本不变。
+const HISTORY_OR_EDIT_CONTROL = /^[\u0010\u000e\u0012\u0013\u000b\u0004\u0019\u0014\u001f\u0018]$/;
 
 function trackPendingInput(data: string) {
   if (data.includes("\u001b")) {
     // ESC 序列块（↑ 召回 / Home / End / 方向键）：readline 会改写整行，键入
     // 模型自此失真——整块跳过模型记账（原行为不变），但改写事件必须记账，
     // 否则回退采集失去全部证据（issue #192：↑ 召回改参后回车不入史）。
-    enterLineTracker.noteRewrite(getPendingTerminalInput());
+    // ↑/↓（含 Ctrl+P/N 的 ESC 形式）是历史召回：整行内容被替换，模型旧前缀
+    // 不能再当命令起点锚；Alt+./Alt+R 等「ESC + 普通字符」也会改写行内容
+    // （yank/revert），按同类处理；光标移动/Home/End 只挪光标，行内容不变。
+    enterLineTracker.noteRewrite(getPendingTerminalInput(), {
+      lineReplaced: /(?:\u001b\[|\u001bO)[AB]/.test(data) || /\u001b[^\u001b[O]/.test(data),
+    });
     return;
   }
   for (const character of data) {
@@ -256,7 +264,13 @@ function trackPendingInput(data: string) {
         setPendingTerminalInput(getPendingTerminalInput() + character);
         enterLineTracker.notePrintable(character);
       }
-      else enterLineTracker.noteRewrite(getPendingTerminalInput());
+      else {
+        // 历史召回/反向搜索/删改类控制字节会整体改写行内容（模型停在旧行
+        // 上）；光标移动/清屏只动光标或画面，模型仍从命令开头连续生长。
+        enterLineTracker.noteRewrite(getPendingTerminalInput(), {
+          lineReplaced: HISTORY_OR_EDIT_CONTROL.test(character),
+        });
+      }
     }
   }
   // 行缓冲变更点（FIG wave-1 锚点）：revision 前进作废在途结果 + 防抖调度
@@ -289,12 +303,17 @@ function captureEnterLine(line: string) {
   const echo = readEchoTextBeforeCursor();
   // 以屏幕回显提取的命令入史（issue #169）：模型行只含键入前缀，Tab 补全/
   // 历史展开后的真实命令（`cd blen` → `cd blender/`）只在回显里；提取失败
-  // （屏幕不可测）回落模型行，不劣于旧行为。模型失配时走失真回退提取
-  // （issue #192），两级都拒采则放弃（宁可漏采，不错采）。
-  const extracted =
-    echoConfirmsLine(echo, line)
-      ? extractEchoedCommand(echo, line) ?? line
-      : extractDesyncedCommand(echo, enterLineTracker.snapshot());
+  // （屏幕不可测）回落模型行，不劣于旧行为。本行发生过行改写（Tab/↑/光标
+  // 移动）时模型行已知失真，优先走失真回退提取（issue #192）——↑ 召回后
+  // 追加参数时模型行是屏幕子串，绝不能走子串锚定主路径（会把命令裁成参数
+  // 片段）。两级都拒采则放弃（宁可漏采，不错采）。
+  const extracted = resolveEnterCommand(
+    echo,
+    line,
+    enterLineTracker.snapshot(),
+    enterLineTracker.hasRewrite(),
+    enterLineTracker.hasLineReplaced(),
+  );
   if (!extracted) return;
   const { entry, pending } = acceptCommandWithContinuation(pendingContinuation, extracted);
   pendingContinuation = pending;

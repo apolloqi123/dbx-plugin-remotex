@@ -120,7 +120,7 @@ function toggle(entry: TransferEntry) {
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--background);
 }
 .pane-head {

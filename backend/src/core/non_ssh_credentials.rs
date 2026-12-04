@@ -1,15 +1,19 @@
-//! 非 SSH 连接（telnet/vnc/rdp）的已存凭据暂存。
+//! 非 SSH 连接（telnet/vnc/rdp/serial）的协议与已存凭据暂存。
 //!
 //! 宿主把连接表单的密码字段（manifest `binding: "password"`）落在 lifecycle
-//! `connection.password`，随 `connection/connect` 投递给 sidecar；但这三个协
+//! `connection.password`，随 `connection/connect` 投递给 sidecar；但这几个协
 //! 议的会话由前端 `telnet/start` / `vnc/start` / `rdp/start` 驱动，请求只带
 //! `connectionId` 与连接参数、不带凭据（webview context 是无密钥白名单形状，
 //! 前端永远拿不到）。这里按 connectionId 暂存 username + password，start 时
 //! 请求未携带凭据才合并——用户在连接表单存了密码，就是"自动登录/免密认证"
 //! 的意图；没存则维持旧行为（回落各自的连接弹窗）。
 //!
-//! 内存模型与 SSH 的 `store_connection` 完全一致：仅进程内存活、
-//! `connection/disconnect` 即清、容量封顶、Debug 永不回显密码。
+//! 协议（`rdp`/`vnc`/`telnet`/`serial`）与凭据的生命周期不同：密码可以为空
+//! （用户在 RDP/VNC 弹窗里手输），但协议必须一直保留，否则 webview 路由查询
+//! `connection/protocol` 会得到空串并回落到 SSH 拨号（issue #1：RDP 连接被当
+//! 成 SSH 反复重试）。因此空密码只清凭据、不清协议；`connection/disconnect`
+//! 仍整条清除（协议可能已被改掉/连接已删除，断开后继续回答旧协议会误路由）。
+//! 条目只存活在进程内存、容量封顶、Debug 不回显密码。
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -38,9 +42,10 @@ impl NonSshCredentials {
         Self::default()
     }
 
-    /// `connection/connect`（非 SSH 分支）：暂存该连接的表单凭据与协议；
-    /// 空密码视为"清除已存"，删掉旧条目。用户名与密码都原样保留（首尾空
-    /// 格合法）。
+    /// `connection/connect`（非 SSH 分支）：暂存该连接的协议与表单凭据。
+    /// 空密码视为"清除已存凭据"，但协议必须保留（见模块注释）：连接表单
+    /// 不存密码是常态，协议丢失会让 webview 把 RDP/VNC 连接当 SSH 拨号。
+    /// 空协议不会覆盖已有协议（宿主旧推送缺字段时保持上一次的权威值）。
     pub fn store(&self, connection_id: &str, username: &str, password: &str, protocol: &str) {
         if connection_id.is_empty() {
             return;
@@ -49,7 +54,17 @@ impl NonSshCredentials {
             .entries
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if password.is_empty() {
+        let previous_protocol = entries
+            .get(connection_id)
+            .map(|entry| entry.protocol.clone())
+            .unwrap_or_default();
+        let protocol = if protocol.is_empty() {
+            previous_protocol
+        } else {
+            protocol.to_string()
+        };
+        // 既无凭据也无协议：没有可保留的信息，直接清掉。
+        if password.is_empty() && protocol.is_empty() {
             entries.remove(connection_id);
             return;
         }
@@ -65,15 +80,27 @@ impl NonSshCredentials {
         entries.insert(
             connection_id.to_string(),
             Entry {
-                username: username.to_string(),
-                password: Zeroizing::new(password.to_string()),
-                protocol: protocol.to_string(),
+                // 空密码时凭据整体清空：协议条目不是"已存密码"的证据。
+                username: if password.is_empty() {
+                    String::new()
+                } else {
+                    username.to_string()
+                },
+                password: Zeroizing::new(if password.is_empty() {
+                    String::new()
+                } else {
+                    password.to_string()
+                }),
+                protocol,
                 _inserted_at: std::time::Instant::now(),
             },
         );
     }
 
-    /// `connection/disconnect`：连接关闭即清凭据，不留进程内存活副本。
+    /// `connection/disconnect`：连接关闭即清凭据与协议，不留进程内存活副本。
+    /// 协议不跨断开保留：同一 id 可能被改成别的协议或删除，断开后继续回答旧
+    /// 协议会让下一次 webview 路由到错误的会话族；重开连接时宿主会重新推送
+    /// `connection/connect`（空密码也会重新登记协议，见 `store`）。
     pub fn drop_connection(&self, connection_id: &str) {
         if connection_id.is_empty() {
             return;
@@ -84,7 +111,21 @@ impl NonSshCredentials {
             .remove(connection_id);
     }
 
-    /// start 合并时取凭据（owned 拷贝，锁内即释放）。
+    /// 连接改为 SSH（或本地 Shell）后丢弃非 SSH 协议：同一 connectionId
+    /// 从 RDP 改成 SSH 时，残留的旧协议会让 `connection/protocol` 继续回答
+    /// `rdp`，把 SSH 连接路由到错误的会话族。
+    pub fn clear_protocol(&self, connection_id: &str) {
+        if connection_id.is_empty() {
+            return;
+        }
+        self.entries
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(connection_id);
+    }
+
+    /// start 合并时取凭据（owned 拷贝，锁内即释放）。空密码条目只承载
+    /// 协议，不返回凭据（否则会向认证层合并空用户名/空密码）。
     pub fn get(&self, connection_id: &str) -> Option<(String, String)> {
         let entries = self
             .entries
@@ -92,6 +133,7 @@ impl NonSshCredentials {
             .unwrap_or_else(|poison| poison.into_inner());
         entries
             .get(connection_id)
+            .filter(|entry| !entry.password.is_empty())
             .map(|entry| (entry.username.clone(), entry.password.as_str().to_string()))
     }
 
@@ -141,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_password_clears_previous_entry() {
+    fn empty_password_clears_credentials_but_keeps_protocol() {
         let registry = NonSshCredentials::new();
         registry.store("conn-1", "ops", "s3cret", "rdp");
         registry.store("conn-1", "ops", "", "rdp");
@@ -150,16 +192,48 @@ mod tests {
             None,
             "cleared password must not linger"
         );
-        assert_eq!(registry.protocol_of("conn-1"), None);
+        // issue #1：空密码的连接（用户在 RDP 弹窗里手输）仍必须保留协议，
+        // 否则 connection/protocol 返回空串，webview 会回落 SSH 拨号。
+        assert_eq!(registry.protocol_of("conn-1"), Some("rdp".to_string()));
     }
 
     #[test]
-    fn drop_connection_removes_entry() {
+    fn protocol_is_recorded_even_without_a_saved_password() {
+        let registry = NonSshCredentials::new();
+        registry.store("conn-1", "admin", "", "rdp");
+        assert_eq!(registry.get("conn-1"), None);
+        assert_eq!(registry.protocol_of("conn-1"), Some("rdp".to_string()));
+    }
+
+    #[test]
+    fn empty_protocol_does_not_clobber_the_stored_one() {
+        let registry = NonSshCredentials::new();
+        registry.store("conn-1", "", "", "vnc");
+        registry.store("conn-1", "ops", "s3cret", "");
+        assert_eq!(registry.protocol_of("conn-1"), Some("vnc".to_string()));
+        assert_eq!(
+            registry.get("conn-1"),
+            Some(("ops".to_string(), "s3cret".to_string()))
+        );
+    }
+
+    #[test]
+    fn drop_connection_removes_credentials_and_protocol() {
         let registry = NonSshCredentials::new();
         registry.store("conn-1", "", "s3cret", "telnet");
         registry.drop_connection("conn-1");
         assert_eq!(registry.get("conn-1"), None);
+        assert_eq!(registry.protocol_of("conn-1"), None);
         registry.drop_connection("missing");
+    }
+
+    #[test]
+    fn clear_protocol_removes_the_whole_entry() {
+        let registry = NonSshCredentials::new();
+        registry.store("conn-1", "", "", "rdp");
+        registry.clear_protocol("conn-1");
+        assert_eq!(registry.protocol_of("conn-1"), None);
+        registry.clear_protocol("missing");
     }
 
     #[test]

@@ -198,6 +198,25 @@ describe("history times (Warp 式相对时间的数据面)", () => {
     expect(recordHistoryTime(times, "   ", 99)).toEqual(times);
   });
 
+  it("evicts by execution time after imported history breaks insertion order", () => {
+    // 远端导入把很旧的时间戳插到已有实时记录之后；此时按插入顺序裁会误删
+    // 仍在命令环里的实时条目。
+    const times = { live: 1000, "remote-old": 1, "remote-new": 2 };
+    const next = recordHistoryTime(times, "new-live", 2000, 3);
+    expect(next).toEqual({ live: 1000, "remote-new": 2, "new-live": 2000 });
+    expect(next["remote-old"]).toBeUndefined();
+  });
+
+  it("sanitizeHistoryTimes keeps the newest timestamps regardless of array order", () => {
+    expect(
+      sanitizeHistoryTimes([
+        { c: "old", t: 1 },
+        { c: "new", t: 5 },
+        { c: "mid", t: 3 },
+      ], 2),
+    ).toEqual({ mid: 3, new: 5 });
+  });
+
   it("pruneHistoryTimes drops entries no longer present in the history ring", () => {
     expect(pruneHistoryTimes({ a: 1, b: 2, gone: 3 }, ["a", "b"])).toEqual([{ c: "a", t: 1 }, { c: "b", t: 2 }]);
   });

@@ -410,7 +410,7 @@ function beginResume(task: ResumableUploadTask) {
   font-size: 10px;
 }
 .transfer-empty { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 20px 12px 24px; color: var(--muted-foreground); text-align: center; }
-.transfer-empty-icon { display: inline-flex; width: 34px; height: 34px; align-items: center; justify-content: center; border-radius: 10px; background: var(--card-surface-raised); color: var(--muted-foreground); }
+.transfer-empty-icon { display: inline-flex; width: 34px; height: 34px; align-items: center; justify-content: center; border-radius: var(--radius-control); background: var(--card-surface-raised); color: var(--muted-foreground); }
 .transfer-empty-icon > svg { width: 16px; height: 16px; }
 .transfer-empty p { margin: 0; font-size: 10.5px; }
 </style>
