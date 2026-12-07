@@ -42,16 +42,7 @@ pub(crate) struct FramePatch<'a> {
 /// re-validated (the framebuffer itself is bounded, but each rect arrives
 /// from the wire and must be checked again). Pure — unit-tested.
 pub(crate) fn encode_frame_patch(patch: &FramePatch<'_>) -> Result<Vec<u8>, String> {
-    validate_frame_rect(
-        patch.desktop_width,
-        patch.desktop_height,
-        patch.x,
-        patch.y,
-        patch.width,
-        patch.height,
-        patch.stride,
-        patch.payload,
-    )?;
+    validate_frame_rect(patch)?;
     let payload_len = u32::try_from(patch.payload.len())
         .map_err(|_| "VNC frame payload exceeds the wire limit".to_string())?;
 
@@ -111,19 +102,17 @@ fn validate_frame_geometry(
         .ok_or_else(|| "VNC frame payload size overflows".to_string())
 }
 
-fn validate_frame_rect(
-    desktop_width: u32,
-    desktop_height: u32,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-    stride: u32,
-    payload: &[u8],
-) -> Result<(), String> {
-    let required_payload =
-        validate_frame_geometry(desktop_width, desktop_height, x, y, width, height, stride)?;
-    if payload.len() < required_payload {
+fn validate_frame_rect(patch: &FramePatch<'_>) -> Result<(), String> {
+    let required_payload = validate_frame_geometry(
+        patch.desktop_width,
+        patch.desktop_height,
+        patch.x,
+        patch.y,
+        patch.width,
+        patch.height,
+        patch.stride,
+    )?;
+    if patch.payload.len() < required_payload {
         return Err("VNC frame payload is too small".to_string());
     }
     Ok(())
@@ -219,16 +208,17 @@ pub(crate) fn encode_frame_batch(
                 return Err("VNC batch frame compressed rect is empty".to_string());
             }
         } else {
-            validate_frame_rect(
+            validate_frame_rect(&FramePatch {
+                sequence: 0,
                 desktop_width,
                 desktop_height,
-                rect.x,
-                rect.y,
-                rect.width,
-                rect.height,
-                rect.stride,
-                rect.payload,
-            )?;
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+                stride: rect.stride,
+                payload: rect.payload,
+            })?;
         }
         frame.extend_from_slice(&rect.x.to_le_bytes());
         frame.extend_from_slice(&rect.y.to_le_bytes());

@@ -93,7 +93,7 @@ fn patch_frame_golden_vector_matches_frontend() {
 #[test]
 fn batch_frame_encodes_multiple_rects_with_one_sequence() {
     let first = vec![1u8; 4 * 2 * 2]; // 2x2 rect, stride 8
-    let second = vec![2u8; 4 * 1 * 3]; // 1x3 rect, stride 4
+    let second = vec![2u8; 4 * 3]; // 1x3 rect, stride 4
     let frame = encode_frame_batch(
         9,
         8,

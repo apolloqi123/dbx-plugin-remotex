@@ -65,6 +65,7 @@ use zeroize::Zeroizing;
 mod batch;
 mod clipboard;
 mod frame;
+mod media;
 mod resize;
 mod runtime;
 mod types;
@@ -77,6 +78,8 @@ mod tests;
 pub(crate) use batch::*;
 #[allow(unused_imports)]
 pub(crate) use frame::*;
+#[allow(unused_imports)]
+pub(crate) use media::*;
 #[allow(unused_imports)]
 pub(crate) use resize::*;
 #[allow(unused_imports)]

@@ -49,6 +49,8 @@ impl NonSshCredentials {
     /// 空密码视为"清除已存凭据"，但协议必须保留（见模块注释）：连接表单
     /// 不存密码是常态，协议丢失会让 webview 把 RDP/VNC 连接当 SSH 拨号。
     /// 空协议不会覆盖已有协议（宿主旧推送缺字段时保持上一次的权威值）。
+    /// Production always has a host; tests use this host-less convenience.
+    #[cfg(test)]
     pub fn store(&self, connection_id: &str, username: &str, password: &str, protocol: &str) {
         self.store_with_host(connection_id, "", username, password, protocol);
     }

@@ -429,7 +429,6 @@ fn replay_framebuffer_composites_incremental_patches_into_one_full_desktop() {
     framebuffer
         .apply_patch(&[0x0000_00ff, 0x00ff_ffff], 4, 2, 2, 1, 2, 1)
         .expect("second incremental patch");
-
     let frame = framebuffer.full_frame(42).expect("full replay frame");
     assert_eq!(&frame[0..8], &42_u64.to_le_bytes());
     assert_eq!(

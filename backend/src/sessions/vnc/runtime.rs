@@ -15,14 +15,6 @@ impl VncSessionRuntime {
     /// Registers the session row immediately (so the UI can bind its pane)
     /// and spawns the pump, which publishes `connecting` → `connected` /
     /// `error` state events and framebuffer patches.
-    pub async fn start(
-        &self,
-        request: VncStartRequest,
-        emitter: PluginEmitter,
-    ) -> Result<Value, String> {
-        self.start_with_credentials(request, emitter, None).await
-    }
-
     pub async fn start_with_credentials(
         &self,
         request: VncStartRequest,

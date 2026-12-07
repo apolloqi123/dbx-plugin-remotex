@@ -413,6 +413,35 @@ impl Plugin {
     }
 }
 
+/// Parses a saved VNC credential: JSON `{username,password}` (current) or a
+/// legacy plain password. Returns `(account, password)`.
+fn load_vnc_credential(
+    dir: &std::path::Path,
+    host: &str,
+    port: u16,
+    key: &str,
+) -> Option<(Option<String>, String)> {
+    let raw = crate::features::remote_files::credentials::load(dir, host, port, key)?;
+    match serde_json::from_str::<serde_json::Value>(&raw) {
+        Ok(serde_json::Value::Object(map)) => {
+            let password = map.get("password").and_then(serde_json::Value::as_str)?;
+            if password.is_empty() {
+                return None;
+            }
+            let username = map
+                .get("username")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string);
+            Some((username, password.to_string()))
+        }
+        // Legacy entries are the raw password; even a numeric PIN may parse as
+        // a JSON scalar, so only objects take the structured path.
+        _ => (!raw.is_empty()).then_some((None, raw)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,34 +470,5 @@ mod tests {
                 Some((None, raw.to_string()))
             );
         }
-    }
-}
-
-/// Parses a saved VNC credential: JSON `{username,password}` (current) or a
-/// legacy plain password. Returns `(account, password)`.
-fn load_vnc_credential(
-    dir: &std::path::Path,
-    host: &str,
-    port: u16,
-    key: &str,
-) -> Option<(Option<String>, String)> {
-    let raw = crate::features::remote_files::credentials::load(dir, host, port, key)?;
-    match serde_json::from_str::<serde_json::Value>(&raw) {
-        Ok(serde_json::Value::Object(map)) => {
-            let password = map.get("password").and_then(serde_json::Value::as_str)?;
-            if password.is_empty() {
-                return None;
-            }
-            let username = map
-                .get("username")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .map(str::to_string);
-            Some((username, password.to_string()))
-        }
-        // Legacy entries are the raw password; even a numeric PIN may parse as
-        // a JSON scalar, so only objects take the structured path.
-        _ => (!raw.is_empty()).then_some((None, raw)),
     }
 }
