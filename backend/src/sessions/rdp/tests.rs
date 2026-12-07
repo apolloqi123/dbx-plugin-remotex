@@ -1,7 +1,7 @@
-//! RDP 子模块测试：原 rdp_session.rs tests 整体迁入，经 mod.rs 的
-//! pub(crate) use 再导出保持原有可见性与断言不变。
+//! RDP 子模块测试：原 rdp_session.rs tests 整体迁入，经 mod.rs 的pub(crate) use 再导出保持原有可见性与断言不变。
 #![cfg(test)]
 use super::*;
+use crate::core::time::unix_now_secs;
 use dbx_plugin_sdk::PluginEmitter;
 use ironrdp::input::{
     Database as IronRdpInputDatabase, MouseButton as IronRdpMouseButton,
@@ -16,9 +16,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
-
-use crate::core::time::unix_now_secs;
-
+mod compression;
 mod file_clipboard;
 mod lifecycle;
 
@@ -1023,6 +1021,7 @@ async fn start_rejects_oversized_wire_identities() {
         certificate_policy: None,
         clipboard: None,
         reconnect_attempts: None,
+        compress_frames: None,
     };
     // host 256 字节（含 1 字节 trim 后仍超）。
     let error = runtime
@@ -1083,6 +1082,7 @@ fn test_session_entry(
         use_nla: true,
         cert_policy: CertPolicy::Prompt,
         clipboard_enabled: true,
+        compress_frames: AtomicBool::new(false),
         reconnect_attempts: DEFAULT_RECONNECT_ATTEMPTS,
         created_at_secs: unix_now_secs(),
         generation: Arc::new(AtomicU64::new(0)),
@@ -1112,6 +1112,7 @@ fn idempotent_start_request(workbench_id: &str, host: &str) -> RdpStartRequest {
         certificate_policy: None,
         clipboard: None,
         reconnect_attempts: None,
+        compress_frames: None,
     }
 }
 
@@ -1190,7 +1191,7 @@ fn vendored_sspi_marks_ntlmv1_and_lm_as_unsupported() {
 
 #[test]
 fn client_build_encodes_the_package_version() {
-    assert_eq!(client_build(), 103); // 0.1.3 → 0*10000 + 1*100 + 3
+    assert_eq!(client_build(), 104); // 0.1.4 → 0*10000 + 1*100 + 4
 }
 
 #[test]

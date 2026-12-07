@@ -30,7 +30,7 @@ export function installWorkbenchBootstrap(deps: Deps) {
   editorConfig, fileMenuProtected, folderUploadSupported, followDirectory, handleBinary, handleDockerOpenInTerminal,
   handleHostFileDrop, handlePluginEvent, hideTooltip, historyPanelOpen, historyScope, hostContext,
   hostFontObserver, hostKeyPrompt, hydrateHighlightRules, hydratePrefs, hydrateQuickCommands, initialState,
-  initializeSftpTree, isArchiveName, isLocalMode, isRdpConnection, isRdpResolutionActive, loadSftpDetails,
+  initializeSftpTree, isArchiveName, isLocalMode, isRdpConnection, isVncConnection, isRdpResolutionActive, loadSftpDetails,
   loadedTreeEntries, loadingFiles, localCanSave, localSession, localShellRestored, localState,
   localUiMode, locale, mappedEditorIdFor, measureLatency, metrics, metricsDistroBadge,
   metricsLoading, metricsView, onDocumentClickCapture, onDocumentClickCloseMenus, onDocumentKeydown, onDocumentMouseDownCapture,
@@ -47,7 +47,8 @@ export function installWorkbenchBootstrap(deps: Deps) {
   rdpWindowProportionPreset, enableRdpAutoFit, rdpWriteRemoteClipboard, readTerminalSuggestionAnchor, reattachLocalSession, reattachVncSession, reconnectNow,
   refreshTransferPanel, removeLocalShellEnvRow, renameDraft, renameSubmitting, requestHostReopenConnection, requestLocalTerminal,
   resetDragHighlightOnWindowLeave, resetTransportReuseState, resolvePasteConfirm, resolvePendingConfirmDialog, restartLocalTerminal, restoreUiState,
-  restored, revealTransferTarget, rightPanelView, scheduleFit, searchOpen, selectedEntries,
+  restored, resolveStoredConnectionProtocol, revealTransferTarget, rightPanelView, scheduleFit, searchOpen, selectedEntries,
+  storedConnectionProtocol,
   selectedPath, selectedUriSet, sendQuickCommand, sendSudoRefresh, serialBinaryInput, serialLastSequence,
   serialPendingFrames, serialSession, serialState, session, setLocalShellCwd, setLocalShellEnv,
   setLocalShellIntegrationPref, setLocalShellPref, sftpBookmarks, sftpClipboard, sftpDragDropTarget, sftpFiltersActive,
@@ -76,6 +77,7 @@ export function installWorkbenchBootstrap(deps: Deps) {
     applyHostDragState: hostDrag.applyHostDragState,
     onHostDragMessage: hostDrag.onHostDragMessage,
     openSession, attachSession, requestHostReopenConnection, resetTransportReuseState,
+    storedConnectionProtocol, resolveStoredConnectionProtocol,
     localSession, localState, localShellRestored, startLocalTerminal, reattachLocalSession,
     telnetSession, telnetState, telnetLastSequence, telnetPendingFrames,
     reattachVncSession, rdpSession, rdpState,
@@ -98,6 +100,7 @@ export function installWorkbenchBootstrap(deps: Deps) {
     aiBridgeReady, aiBridgeOk, folderUploadSupported, resetDragHighlightOnWindowLeave,
     // 卸载标志与终端诊断计时器是 App 的 `let` 本体，经回调写穿。
     markDisposed: () => { M.disposed = true; },
+    isDisposed: () => M.disposed,
     clearTerminalDiagTimer: () => window.clearInterval(M.terminalDiagTimer),
   });
 
@@ -266,6 +269,7 @@ export function installWorkbenchBootstrap(deps: Deps) {
   const sidePanelShell = computed(() => ({
     open: sftpPaneOpen.value,
     isRdpConnection: isRdpConnection.value,
+    isVncConnection: isVncConnection.value,
     rightPanelView: rightPanelView.value,
     localUiMode: localUiMode.value,
     dragActive: dragActive.value,

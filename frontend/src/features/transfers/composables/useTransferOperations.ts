@@ -2,6 +2,7 @@ import { type TransferTask } from "../lib/transferQueue";
 import { reactive, type Ref } from "vue";
 import { transferCancelReason } from "../lib/transferProgress";
 import { transferPausable } from "../lib/transferResume";
+import { reserveUploadName } from "../lib/uploadNames";
 import { rpc } from "../../../shared/lib/rpc";
 import {
   UPLOAD_SPOOL_WINDOW,
@@ -18,7 +19,7 @@ export function useTransferOperations(options: {
   t: (key: string, values?: Record<string, string | number>) => string;
   session: Ref<{ sessionId?: string } | undefined>;
   currentPath: Ref<string>;
-  resolveUploadDuplicateName: (name: string, targetDir: string) => Promise<{ proceed: boolean; name: string }>;
+  resolveUploadDuplicateName: (name: string, targetDir: string, options?: { forceAskDuplicates?: boolean; batchToken?: number }) => Promise<{ proceed: boolean; name: string; prechecked?: boolean }>;
   joinRemote: (parent: string, name: string) => string;
   writeU64: (bytes: Uint8Array, offset: number, value: number) => void;
   showError: (cause: unknown, target?: "terminal" | "sftp") => void;
@@ -46,7 +47,7 @@ export function useTransferOperations(options: {
   /** 单文件上传入口。返回 boolean 供批次调用方区分成功与放弃：true=已交付
    * sidecar（后台推送中也算），false=重复目标弹窗里放弃跳过（无会话同理）——
    * 抛错仍是失败。成功提示的计数只该包含 true 的那份。 */
-  async function uploadSource(name: string, size: number, readChunk: (offset: number, length: number) => Promise<Uint8Array>, resume?: { taskId: string; remotePath: string }, targetDir?: string, options?: { duplicatePreCheckedAbsent?: boolean; batchId?: string; displayName?: string; displayFolder?: boolean }): Promise<boolean> {
+  async function uploadSource(name: string, size: number, readChunk: (offset: number, length: number) => Promise<Uint8Array>, resume?: { taskId: string; remotePath: string }, targetDir?: string, options?: { duplicatePreCheckedAbsent?: boolean; batchId?: string; displayName?: string; displayFolder?: boolean; reserved?: Set<string>; forceAskDuplicates?: boolean; batchToken?: number }): Promise<boolean> {
     if (!session.value) return false;
     // resume 携带原 taskId/remotePath：后端校验 spool meta 后从已传前缀续接。
     // targetDir 仅新上传生效（终端拖入的自定义目标目录）；缺省仍是 SFTP 当前目录。
@@ -57,9 +58,34 @@ export function useTransferOperations(options: {
     // sftp/exists（千文件目录少一半往返）。
     let uploadName = name;
     if (!resume && !options?.duplicatePreCheckedAbsent) {
-      const resolved = await resolveUploadDuplicateName(name, dir);
+      // 强制询问入口（拖拽/文件行）首次解析也必须沿用策略：预检失败后
+      // 回落到这里再探时，命中同名仍要按用户刚才的意图处理。
+      const resolved = await resolveUploadDuplicateName(name, dir, {
+        forceAskDuplicates: options?.forceAskDuplicates === true,
+        ...(options?.batchToken !== undefined ? { batchToken: options.batchToken } : {}),
+      });
       if (!resolved.proceed) return false;
       uploadName = resolved.name;
+    }
+    // 批次内同名预留（含远端解析后的名字）：同批两个条目可能都探测到「不存在」
+    // 并解析到同一个远端名，后写覆盖前写，表现为只传了一部分。名字改位后没有
+    // 远端预检，再按策略解析一次，避免撞上远端已有项。
+    if (!resume && options?.reserved) {
+      const reservedName = reserveUploadName(uploadName, options.reserved);
+      if (reservedName !== uploadName) {
+        // 沿用调用方策略（拖拽/文件行入口的强制询问不能被降级成全局策略）。
+        const resolved = await resolveUploadDuplicateName(reservedName, dir, {
+          forceAskDuplicates: options?.forceAskDuplicates === true,
+          ...(options?.batchToken !== undefined ? { batchToken: options.batchToken } : {}),
+        });
+        if (!resolved.proceed) return false;
+        // 解析结果就是预留名时不要再预留一次（会平白多出 "(1)"）。
+        uploadName = resolved.name === reservedName
+          ? reservedName
+          : reserveUploadName(resolved.name, options.reserved);
+      } else {
+        uploadName = reservedName;
+      }
     }
     // UploadSudo：车道在任务启动当刻定死，start 与 finish 必须同道（sidecar
     // 按注册表里的 sudo 标记分派提交方式，finish 方法名只是前端契约一致性）。

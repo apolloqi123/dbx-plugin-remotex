@@ -102,7 +102,7 @@ const {
   updateTerminalAppearance, updateTerminalBehavior, updateTerminalHotkeys, updateWallpaperEnabled, updateWallpaperOpacity,
   uploadDuplicateApplyAll, uploadDuplicatePrompt, uploadWatchedFileAlways, uploadWatchedFileOnce, visibleAuditEntries,
   vncAutoFit, vncCanResize, vncCustomHeight, vncCustomWidth, vncDesktopSize, vncDialogOpen, vncResizing,
-  vncResolutionOpen, vncScaleMode, wallpaperEnabled, wallpaperOpacity, wallpaperSessionOnly, watchModifiedPrompt,
+  vncResizeSupported, vncResolutionOpen, vncScaleMode, wallpaperEnabled, wallpaperOpacity, wallpaperSessionOnly, watchModifiedPrompt,
   watchModifiedQueue, webglEnabled,
 } = bindings;
 
@@ -123,7 +123,7 @@ const forwards = usePortForwards({
 // 工具栏徽标要在用户打开弹层前就反映存量隧道：连接 id 就绪且当前是 SSH
 // 工作台时预取一次列表（RDP/串口/Telnet/VNC/本地没有端口转发面）。
 watch(
-  [connectionId, () => isRdpConnection.value, () => isLocalMode.value, () => isSerialMode.value, () => isTelnetMode.value, () => isVncMode.value],
+  [connectionId, () => isRdpConnection.value, () => isLocalMode.value, () => isSerialMode.value, () => isTelnetMode.value, () => isVncConnection.value],
   ([id, rdp, local, serial, telnet, vnc]) => {
     if (id && !rdp && !local && !serial && !telnet && !vnc) void forwards.refresh();
   },
@@ -169,6 +169,7 @@ watch(
       :vnc-resizing="vncResizing"
       :vnc-can-resize="vncCanResize"
       :vnc-auto-fit="vncAutoFit"
+      :vnc-resize-supported="vncResizeSupported"
       :vnc-desktop-size="vncDesktopSize"
       :t="t"
       :toolbar-style="toolbarStyle"
@@ -554,7 +555,7 @@ watch(
     <SerialConnectDialog :locale="locale" :open="serialDialogOpen" @update:open="(open) => (serialDialogOpen = open)" @connect="startSerialSession" />
     <SerialUploadDialog :locale="locale" :open="serialUploadDialogOpen" :busy="serialUploadBusy" @update:open="(open) => (serialUploadDialogOpen = open)" @start="startSerialUpload" />
 
-    <VncConnectDialog :locale="locale" :open="vncDialogOpen" @update:open="(open) => (vncDialogOpen = open)" @connect="startVncSession" />
+    <VncConnectDialog :locale="locale" :open="vncDialogOpen" :seed="{ host: connection.host, port: connection.port, username: connection.username }" @update:open="(open) => (vncDialogOpen = open)" @connect="startVncSession" />
 
     <!-- RDP 连接表单（P3-4）：host/port/NLA 凭据/分辨率/证书策略。 -->
     <RdpConnectDialog :locale="locale" :open="rdpDialogOpen" :seed="rdpDialogSeed" @update:open="(open) => (rdpDialogOpen = open)" @connect="connectViaRdpDialog" />

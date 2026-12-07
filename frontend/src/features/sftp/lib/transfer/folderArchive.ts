@@ -27,8 +27,13 @@ export function shouldFolderArchive(fileCount: number): boolean {
 /** 归档名取首个条目的顶层目录名；多根拖拽（同批丢多个文件夹）按原布局
  * 打包，解包后与逐文件车道落点一致。 */
 export function folderArchiveName(entries: readonly { relativePath: string }[]): string {
-  const root = entries[0]?.relativePath.split("/")[0]?.trim();
-  return `${root || "folder"}.tar`;
+  // 首个成员可能是裸文件（混合拖入）：跨条目找第一个带目录段的根名，
+  // 否则归档名叫 `readme.md.tar` 会误导任务卡与落盘历史。
+  for (const entry of entries) {
+    const segments = entry.relativePath.split("/").filter((segment) => segment.trim());
+    if (segments.length > 1) return `${segments[0].trim()}.tar`;
+  }
+  return "folder.tar";
 }
 
 /** 与 sidecar `MAX_TRANSFER_SIZE` 对齐：整包超过则回退逐文件上传。 */

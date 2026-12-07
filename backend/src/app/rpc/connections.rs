@@ -106,16 +106,36 @@ impl Plugin {
                             .block_on(self.ssh.disconnect_connection(&endpoint.connection_id))?;
                     }
                     let connection = params.get("connection").cloned().unwrap_or(json!({}));
-                    self.non_ssh_creds.store(
+                    let password = connection
+                        .get("password")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.is_empty())
+                        .or_else(|| {
+                            connection
+                                .get("connection_secrets")
+                                .and_then(|secrets| secrets.get("password"))
+                                .and_then(Value::as_str)
+                                .filter(|value| !value.is_empty())
+                        })
+                        .or_else(|| {
+                            params
+                                .get("connection_secrets")
+                                .and_then(|secrets| secrets.get("password"))
+                                .and_then(Value::as_str)
+                                .filter(|value| !value.is_empty())
+                        })
+                        .unwrap_or_default();
+                    self.non_ssh_creds.store_with_host(
                         &endpoint.connection_id,
+                        connection
+                            .get("host")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
                         connection
                             .get("username")
                             .and_then(Value::as_str)
                             .unwrap_or_default(),
-                        connection
-                            .get("password")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default(),
+                        password,
                         &endpoint.protocol,
                     );
                     return Ok(json!({ "success": true }));

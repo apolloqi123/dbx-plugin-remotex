@@ -4,6 +4,7 @@ import { AGENT_MODES } from "../../features/agent/lib/agentTerminal";
 import type { AgentTerminalMode } from "../../features/agent/lib/agentTerminal";
 import type { QuickCommand, QuickCommandGroup } from "../../features/quick-commands/lib/quickCommands";
 import type { FolderUploadProgress } from "../../features/sftp/lib/transfer/folderUpload";
+import type { VncScaleMode } from "../../features/remote-desktop/lib/vncFrame";
 import type { TransferHistoryEntry } from "../../features/transfers/lib/transferHistory";
 import type { ResumableUploadTask } from "../../features/transfers/lib/transferResume";
 import type { BatchUploadSummary, TransferTask } from "../../features/transfers/lib/transferQueue";
@@ -124,6 +125,7 @@ const props = defineProps<{
   vncResizing: boolean;
   vncCanResize: boolean;
   vncAutoFit: boolean;
+  vncResizeSupported: boolean | null;
   vncDesktopSize: { width: number; height: number } | null;
   // 传输弹层单实例（工具条内）
   transferList: TransferTask[];
@@ -168,7 +170,7 @@ const rdpCustomHeight = defineModel<string>("rdpCustomHeight", { required: true 
 const rdpPasteOpen = defineModel<boolean>("rdpPasteOpen", { required: true });
 const rdpPasteText = defineModel<string>("rdpPasteText", { required: true });
 const rdpFileHintOpen = defineModel<boolean>("rdpFileHintOpen", { required: true });
-const vncScaleMode = defineModel<"fit" | "stretch" | "actual">("vncScaleMode", { required: true });
+const vncScaleMode = defineModel<VncScaleMode>("vncScaleMode", { required: true });
 const vncResolutionOpen = defineModel<boolean>("vncResolutionOpen", { required: true });
 const vncCustomWidth = defineModel<string>("vncCustomWidth", { required: true });
 const vncCustomHeight = defineModel<string>("vncCustomHeight", { required: true });
@@ -299,6 +301,7 @@ function openForwardManager(mode: "add" | "manage") {
         :vnc-resizing="vncResizing"
         :vnc-can-resize="vncCanResize"
         :vnc-auto-fit="vncAutoFit"
+        :vnc-resize-supported="vncResizeSupported"
         :vnc-desktop-size="vncDesktopSize"
         :actions="actions"
       />
@@ -318,6 +321,7 @@ function openForwardManager(mode: "add" | "manage") {
         :connected="connected"
         :local-ui-mode="localUiMode"
         :is-rdp-connection="isRdpConnection"
+        :is-vnc-connection="isVncConnection"
         :is-rdp-mode="isRdpMode"
         :is-vnc-mode="isVncMode"
         :is-serial-mode="isSerialMode"

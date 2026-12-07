@@ -26,3 +26,10 @@ __pycache__/
 .mimosa/
 gui-test-screenshots/
 .worktrees
+
+# 本地发布手册（记录发布流程，仅供本地 agent 阅读，不入库）
+RELEASE-PLAYBOOK.local.md
+
+# 本地工具产物
+.playwright-mcp/
+frontend/vendor/fig-specs/spec-manifest.generated.js

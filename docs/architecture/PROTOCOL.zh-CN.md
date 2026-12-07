@@ -157,6 +157,10 @@
 | `rdp/clipboard-files/begin` `rdp/clipboard-files/chunk` `rdp/clipboard-files/commit` `rdp/clipboard-files/archive` `rdp/clipboard-files/status` `rdp/clipboard-files/read` `rdp/clipboard-files/download` `rdp/clipboard-files/clear` `rdp/clipboard-files/abort` | 文件剪贴板分块传输 |
 | `vnc/start` `vnc/close` `vnc/reconnect` `vnc/resize` `vnc/write` `vnc/input` `vnc/replay` `vnc/list` `vnc/set-clipboard` | VNC 会话生命周期、输入、回放、剪贴板 |
 
+`vnc/resize` 接受可选 `requestId`（数字）；sidecar 在 `vnc/desktop/resize` 中原样回显，前端据此把成功/失败归因到具体请求（自动匹配与手动分辨率可能目标尺寸相同）。
+
+`vnc/start` 可选 `username`：填写后 sidecar 使用 Apple Remote Desktop（RFB 安全类型 30）登录 macOS 账号，绕过纯 VNC 认证只会停留在登录窗口的问题；此时密码不再受 8 字节传统 VNC 限制。未填写时保持原有 VNC-Auth 行为。可选 `useStoredCredentials`（默认 `true`）：仅当目标 host 与连接记录一致时从 lifecycle 暂存凭据回填；VNC 弹窗路径显式传 `false`，避免用户改 host/清空账号后仍使用旧凭据。
+
 ### 文件传输服务
 
 | 方法 | 说明 |
@@ -211,6 +215,7 @@
 | `serial/upload/progress` | 上传进度 |
 | `vnc/session/state` | VNC 状态 |
 | `vnc/pointer` | 远端指针位置 |
+| `vnc/desktop/resize` | `sessionId`、`success`、`supported`（`true`/`false`/`null`）、`width`、`height`、可选 `reason`、可选 `requestId`（回显 `vnc/resize` 请求号，用于把结果归因到具体请求；自动与手动请求可能目标尺寸相同）。`supported=false` 表示服务端永不支持动态尺寸（如 macOS 屏幕共享），`null` 表示超时/状态未知可稍后重试；失败时 `width/height` 为请求值，成功时为服务端采纳值。`reason` 取值：`unsupported`、`unsupported-layout`、`denied`、`invalid-dimensions`、`busy`、`dispatch-timeout`、`timeout`、`uncertain`、`disconnected` |
 | `rdp/session/state` | RDP 状态 |
 | `rdp/clipboard` | 剪贴板内容 |
 | `sftp/transfer/progress` | 传输进度 |
@@ -266,6 +271,19 @@
 
 共 9 字节头。输入方向以 `[stream][sequence][data]` 发送，输出方向同样带序号。
 前端发现序号缺口时调用对应 `.../terminal/replay` 补拉。
+
+### VNC / RDP 帧补丁
+
+`vnc/frame/<sessionId>` 与 `rdp/frame/<sessionId>` 共用同一补丁格式：
+
+- **单矩形帧**（旧/兼容）：`44 字节头 | payload`。头字段全部 little-endian：`sequence:u64`、`desktopWidth:u32`、`desktopHeight:u32`、`x:u32`、`y:u32`、`width:u32`、`height:u32`、`stride:u32`、`pixelFormat:u32`（`2` = RGBA8888）、`payloadLength:u32`。
+- **批量帧**（VNC 默认；多个矩形共用一条二进制消息）：头结构相同，但 `pixelFormat=3`、`payloadLength` 槽位改为 `rectCount`；随后是 `rectCount` 个 24 字节子头（`x/y/width/height/stride/payloadLength`，均 `u32 LE`）+ 各自 payload。桌面尺寸与 `sequence` 对整批共用。
+
+macOS 屏幕共享一次刷新会下发数百个小瓦片；sidecar 按 8ms 泵周期把同一批矩形合并为一条批量帧，消息数下降 1–2 个数量级，前端在一次 rAF 内绘完。两者都允许 `payloadLength ≥ stride × height`（行对齐填充）。
+
+压缩扩展：单矩形帧 `pixelFormat=5` 表示 payload 是 `stride × height` RGBA 的 zlib 流；批量帧若某矩形 `payloadLength` 最高位为 1，表示该矩形 payload 是 zlib 流（低 31 位为压缩长度），前端解压后校验解压长度必须等于 `stride × height`。旧前端不识别这些格式时由 sidecar 的批量能力协商回退到未压缩格式。前端解压到自行分配、大小精确的输出缓冲（单帧上限 64 MiB，单批累计上限 128 MiB），膨胀超出声明尺寸的流直接拒帧。
+
+能力协商：`vnc/start` 的 `batchFrames`、`rdp/start` 与 `rdp/replay` 的 `compressFrames` 由前端声明；缺省为 false，旧 webview 重挂时会回退未压缩帧。
 
 ### 上传/下载块
 

@@ -2,6 +2,8 @@
 // 终端舞台子树（T21b 自 App.vue 模板迁出）：WorkbenchStage 及其全部插槽内容，
 // 模板逐行保持原样，绑定来自聚合 API。
 import CommandSuggestions from "../../features/completion/components/CommandSuggestions.vue";
+import { computed } from "vue";
+import { shouldShowConnectionCard } from "../lib/connectionCardGate";
 import CompletionMenu from "../../features/completion/components/CompletionMenu.vue";
 import ConnectingCard from "../../features/connections/components/ConnectingCard.vue";
 import RdpClipboardFilesOverlay from "./RdpClipboardFilesOverlay.vue";
@@ -41,7 +43,7 @@ const {
   handleTerminalMiddleClick, historyPanelActiveIndex, historyPanelAnchor, historyPanelEntries, historyPanelFocusSearch,
   historyPanelOpen, historyPanelQuery, ignoreSuggestion, inactiveWaiting, interruptAgentRun,
   isLocalMode, isRdpConnection, isRdpMode, isSerialMode, isTelnetMode,
-  isVncMode, localCanSave, localExitCode, localShellRestored, localState,
+  isVncConnection, isVncMode, localCanSave, localExitCode, localShellRestored, localState,
   localUiMode, locale, onReplaySeek, openReplay, panelSurface,
   panelMetricsVisible, panelMetricsFailed, panelCpuPercent, panelMemPercent, panelNetRates, panelMetricsErrorTitle,
   promptHintsAnchor, promptHintsCompletionsKey, promptHintsHistoryKey, promptHintsVisible, quickSelectActive,
@@ -68,6 +70,22 @@ const {
   wallpaperActive, wallpaperDataUrl, wallpaperOpacity, zmodemBusy, zmodemFileCount,
   zmodemFileIndex, zmodemPercent, zmodemSpeed, zmodemState, zmodemStatusLabel,
 } = props.bindings;
+
+const showConnectionCard = computed(() =>
+  shouldShowConnectionCard({
+    panelSurface: panelSurface.value,
+    terminalState: terminalState.value,
+    isLocalMode: isLocalMode.value,
+    localShellRestored: localShellRestored.value,
+    isSerialMode: isSerialMode.value,
+    isTelnetMode: isTelnetMode.value,
+    isVncMode: isVncMode.value,
+    isRdpMode: isRdpMode.value,
+    isRdpConnection: isRdpConnection.value,
+    rdpIdle: rdpState.value.state === "idle",
+    reconnectPending: reconnectPending.value,
+  }),
+);
 </script>
 
 <template>
@@ -92,6 +110,7 @@ const {
         :ai-fix-bar="aiFixBar"
         :ai-fix-bar-style="aiFixBarStyle"
         :is-rdp-connection="isRdpConnection"
+        :is-vnc-connection="isVncConnection"
         :local-ui-mode="localUiMode"
         :drag-active="dragActive"
         :sftp-view-visible="sftpViewVisible"
@@ -324,7 +343,7 @@ const {
              预拨号、面板直出终端区域），但 FAILED/disconnected 是死路态——
              连接卡（错误文案 + 重连出口）在面板内同样要呈现，否则面板读作空白。 -->
         <div
-          v-if="(!panelSurface || terminalState === 'error' || terminalState === 'disconnected') && !isLocalMode && !localShellRestored && !isSerialMode && !isTelnetMode && !isVncMode && !isRdpConnection && !isRdpMode && terminalState !== 'connected' && !reconnectPending"
+          v-if="showConnectionCard"
           class="terminal-overlay"
         >
           <ConnectingCard

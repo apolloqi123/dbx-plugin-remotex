@@ -79,6 +79,8 @@ describe("ssh pluginStore wiring", () => {
         "ssh-terminal-prompt-hints-dismissed",
         // 工作台 UI 布局镜像（issue #178，宿主缺 workbenchState 桥时的兜底）。
         "ssh-workbench-ui",
+        // 连接协议缓存：恢复态标签在 sidecar 协议暂存迟到时的门控依据。
+        "remotex-connection-protocols",
         // 存储迁移批 1（IMPL_PLAN_STORAGE_SYNC）：全局偏好三域权威键，
         // sidecar JSON 降级为一次性搬迁种子。
         "ssh-quick-commands",

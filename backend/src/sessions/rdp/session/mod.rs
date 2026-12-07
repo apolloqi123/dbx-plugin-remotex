@@ -8,7 +8,7 @@ use super::error::{
     reconnect_delay, session_error_message, GenerationEnd, RdpErrorKind, ReconnectBudget,
 };
 use super::file_clipboard::{is_plugin_temp_path, FileClipboardStage, CLIPBOARD_FILE_CHUNK_BYTES};
-use super::frame::RdpFrameState;
+use super::frame::{compress_frame, RdpFrameState};
 use super::input::send_wire_input;
 use super::limits::{
     validate_clipboard_text, validate_desktop_size, MAX_DESKTOP_HEIGHT, MAX_DESKTOP_WIDTH,

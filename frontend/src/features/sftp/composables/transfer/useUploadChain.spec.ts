@@ -57,6 +57,7 @@ function mountUploadChain(overrides?: {
   currentPath?: string;
   sftpNameEncodingState?: string;
   transferDuplicateState?: "rename" | "ask" | "overwrite";
+  transferDuplicatePolicy?: "rename" | "ask" | "overwrite";
   uploadSource?: UploadSourceFn;
   refreshAfterUpload?: (targetDir?: string) => Promise<void>;
   loadDirectory?: () => Promise<void>;
@@ -87,7 +88,7 @@ function mountUploadChain(overrides?: {
     uploadSource,
     loadTransferConcurrency: () => 3,
     loadTransferMaxActive: () => 3,
-    loadTransferDuplicatePolicy: () => "rename",
+    loadTransferDuplicatePolicy: () => overrides?.transferDuplicatePolicy ?? "rename",
     transferDuplicateState: ref(overrides?.transferDuplicateState ?? "rename"),
     transferTasks: {},
     terminal: () => undefined,
@@ -245,7 +246,7 @@ describe("useUploadChain explicit drop target and refresh", () => {
   it("falls back to dataTransfer.files when webkitGetAsEntry is present but yields no roots", async () => {
     const uploadSource = vi.fn<UploadSourceFn>(async () => true);
     const refreshAfterUpload = vi.fn(async (_targetDir?: string) => undefined);
-    const { chain } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource, refreshAfterUpload });
+    const { chain, showError } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource, refreshAfterUpload });
     const event = {
       dataTransfer: {
         items: [{ kind: "file", webkitGetAsEntry: () => null }],
@@ -255,12 +256,10 @@ describe("useUploadChain explicit drop target and refresh", () => {
 
     chain.onDrop(event, "/tree/target");
 
-    await vi.waitFor(() => expect(uploadSource).toHaveBeenCalledTimes(1));
-    expect(uploadSource.mock.calls[0]![0]).toBe("fallback.txt");
-    expect(uploadSource.mock.calls[0]![4]).toBe("/tree/target");
-    // 预检桥不可用：不能声称「已确认不存在」而绕过 uploadSource 的再检查。
-    expect(uploadSource.mock.calls[0]![5]).toMatchObject({ duplicatePreCheckedAbsent: false });
-    expect(refreshAfterUpload).toHaveBeenCalledWith("/tree/target");
+    // 强制询问入口预检失败：失败关闭（不再按原名上传，避免静默覆盖）。
+    await vi.waitFor(() => expect(showError).toHaveBeenCalled());
+    expect(uploadSource).not.toHaveBeenCalled();
+    expect(refreshAfterUpload).not.toHaveBeenCalled();
   });
 });
 
@@ -406,11 +405,10 @@ describe("useUploadChain folder archive and root overwrite", () => {
       { timeoutMs: 600_000 },
     );
     expect(refreshAfterUpload).toHaveBeenCalledWith("/target");
-    expect(showNotice).toHaveBeenCalledWith("folderArchive.completed");
+    expect(showNotice).toHaveBeenCalledWith("folderUpload.completed");
   });
 
-  it("confirms an existing root once, deletes it recursively, then uploads the archive", async () => {
-    confirmDialogMock.mockResolvedValue(true);
+  it("asks once per existing root, deletes it on overwrite, then uploads the archive", async () => {
     const invoke = vi.fn(async (method: string, params?: unknown) => {
       if (method === "sftp/exists") return { exists: (params as { path?: string }).path === "/target/photos" };
       return {};
@@ -419,10 +417,12 @@ describe("useUploadChain folder archive and root overwrite", () => {
     const uploadSource = vi.fn<UploadSourceFn>(async () => true);
     const { chain } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
 
-    await chain.uploadFolderFiles([folderEntry("photos/a.jpg"), folderEntry("photos/sub/b.jpg")], "/target");
+    const pending = chain.uploadFolderFiles([folderEntry("photos/a.jpg"), folderEntry("photos/sub/b.jpg")], "/target");
+    await vi.waitFor(() => expect(chain.uploadDuplicatePrompt.value).not.toBeNull());
+    expect(chain.uploadDuplicatePrompt.value!.fileName).toBe("photos");
+    chain.resolveUploadDuplicate("overwrite");
+    await pending;
 
-    expect(confirmDialogMock).toHaveBeenCalledTimes(1);
-    expect(confirmDialogMock).toHaveBeenCalledWith("folderUpload.overwriteFolderConfirm", { danger: true });
     expect(invoke).toHaveBeenCalledWith("sftp/delete", { sessionId: "s1", path: "/target/photos", recursive: true });
     const methods = invoke.mock.calls.map((entry) => entry[0]);
     expect(methods.indexOf("sftp/delete")).toBeLessThan(methods.indexOf("sftp/extract"));
@@ -431,8 +431,7 @@ describe("useUploadChain folder archive and root overwrite", () => {
     expect(uploadSource.mock.calls[0]![5]).toMatchObject({ displayName: "photos", displayFolder: true });
   });
 
-  it("declining the root confirmation skips every entry under it and uploads nothing", async () => {
-    confirmDialogMock.mockResolvedValue(false);
+  it("skips every entry under a root the user cancels", async () => {
     const invoke = vi.fn(async (method: string, params?: unknown) => {
       if (method === "sftp/exists") return { exists: (params as { path?: string }).path === "/target/photos" };
       return {};
@@ -442,9 +441,11 @@ describe("useUploadChain folder archive and root overwrite", () => {
     const refreshAfterUpload = vi.fn(async (_targetDir?: string) => undefined);
     const { chain } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource, refreshAfterUpload });
 
-    await chain.uploadFolderFiles([folderEntry("photos/a.jpg")], "/target");
+    const pending = chain.uploadFolderFiles([folderEntry("photos/a.jpg")], "/target");
+    await vi.waitFor(() => expect(chain.uploadDuplicatePrompt.value).not.toBeNull());
+    chain.resolveUploadDuplicate(undefined);
+    await pending;
 
-    expect(confirmDialogMock).toHaveBeenCalledTimes(1);
     expect(invoke.mock.calls.some((entry) => entry[0] === "sftp/delete")).toBe(false);
     expect(uploadSource).not.toHaveBeenCalled();
     expect(refreshAfterUpload).not.toHaveBeenCalled();
@@ -468,7 +469,6 @@ describe("useUploadChain folder archive and root overwrite", () => {
   });
 
   it("applies the root overwrite flow to the per-file fallback (latin-1) as well", async () => {
-    confirmDialogMock.mockResolvedValue(true);
     const invoke = vi.fn(async (method: string, params?: unknown) => {
       if (method === "sftp/exists") return { exists: (params as { path?: string }).path === "/target/photos" };
       return {};
@@ -477,14 +477,401 @@ describe("useUploadChain folder archive and root overwrite", () => {
     const uploadSource = vi.fn<UploadSourceFn>(async () => true);
     const { chain } = mountUploadChain({ session: { sessionId: "s1" }, sftpNameEncodingState: "latin-1", uploadSource });
 
-    await chain.uploadFolderFiles([folderEntry("photos/a.jpg")], "/target");
+    const pending = chain.uploadFolderFiles([folderEntry("photos/a.jpg")], "/target");
+    await vi.waitFor(() => expect(chain.uploadDuplicatePrompt.value).not.toBeNull());
+    chain.resolveUploadDuplicate("overwrite");
+    await pending;
 
-    expect(confirmDialogMock).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledWith("sftp/delete", { sessionId: "s1", path: "/target/photos", recursive: true });
     expect(invoke).not.toHaveBeenCalledWith("sftp/extract", expect.anything(), expect.anything());
     expect(uploadSource).toHaveBeenCalledTimes(1);
     expect(uploadSource.mock.calls[0]![0]).toBe("a.jpg");
     expect(uploadSource.mock.calls[0]![4]).toBe("/target/photos");
     expect(uploadSource.mock.calls[0]![5]).toMatchObject({ duplicatePreCheckedAbsent: true });
+  });
+
+  it("uploads each top-level folder as its own transfer task", async () => {
+    const invoke = vi.fn(async (method: string) => (method === "sftp/exists" ? { exists: false } : {}));
+    globalWindow.dbxPlugin = { invoke };
+    const uploadSource = vi.fn<UploadSourceFn>(async () => true);
+    const { chain } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    await chain.uploadFolderFiles([folderEntry("photos/a.jpg"), folderEntry("docs/b.md")], "/target");
+
+    // 每个根目录一条上传任务（传输面板不再只显示一个文件夹）。
+    expect(uploadSource).toHaveBeenCalledTimes(2);
+    expect(uploadSource.mock.calls.map((call) => (call[5] as { displayName?: string }).displayName))
+      .toEqual(["photos", "docs"]);
+    const extracts = invoke.mock.calls.filter((entry) => entry[0] === "sftp/extract");
+    expect(extracts).toHaveLength(2);
+  });
+
+  it("renames an existing root instead of deleting it when the user chooses rename", async () => {
+    const invoke = vi.fn(async (method: string, params?: unknown) => {
+      if (method === "sftp/exists") return { exists: (params as { path?: string }).path === "/target/photos" };
+      if (method === "sftp/rename-unique") return { name: "photos (1)" };
+      return {};
+    });
+    globalWindow.dbxPlugin = { invoke };
+    const uploadSource = vi.fn<UploadSourceFn>(async () => true);
+    const { chain } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    const pending = chain.uploadFolderFiles([folderEntry("photos/a.jpg")], "/target");
+    await vi.waitFor(() => expect(chain.uploadDuplicatePrompt.value).not.toBeNull());
+    chain.resolveUploadDuplicate("rename");
+    await pending;
+
+    const deletedPaths = invoke.mock.calls
+      .filter((entry) => entry[0] === "sftp/delete")
+      .map((entry) => (entry[1] as { path?: string }).path);
+    expect(deletedPaths).not.toContain("/target/photos");
+    expect(invoke).toHaveBeenCalledWith("sftp/rename-unique", { sessionId: "s1", dir: "/target", name: "photos", sudo: false });
+    const call = uploadSource.mock.calls[0]!;
+    const bytes = new TextDecoder().decode(
+      await (call[2] as (offset: number, length: number) => Promise<Uint8Array>)(0, call[1] as number),
+    );
+    expect(bytes).toContain("photos (1)/a.jpg");
+  });
+
+  it("applies the chosen overwrite to all remaining roots", async () => {
+    const invoke = vi.fn(async (method: string, params?: unknown) => {
+      if (method === "sftp/exists") {
+        const path = (params as { path?: string }).path ?? "";
+        return { exists: path === "/target/photos" || path === "/target/docs" };
+      }
+      return {};
+    });
+    globalWindow.dbxPlugin = { invoke };
+    const uploadSource = vi.fn<UploadSourceFn>(async () => true);
+    const { chain } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    chain.uploadDuplicateApplyAll.value = true;
+    const pending = chain.uploadFolderFiles([folderEntry("photos/a.jpg"), folderEntry("docs/b.md")], "/target");
+    await vi.waitFor(() => expect(chain.uploadDuplicatePrompt.value).not.toBeNull());
+    chain.resolveUploadDuplicate("overwrite");
+    await pending;
+
+    // 勾选「应用到本批」后只问一次，两个根都按覆盖处理。
+    expect(chain.uploadDuplicatePrompt.value).toBeNull();
+    const deletedRoots = invoke.mock.calls
+      .filter((entry) => entry[0] === "sftp/delete")
+      .map((entry) => (entry[1] as { path?: string }).path)
+      .filter((path) => path === "/target/photos" || path === "/target/docs");
+    expect(deletedRoots).toHaveLength(2);
+  });
+});
+
+describe("useUploadChain late batch reset isolation", () => {
+  it("keeps a running batch's own apply-all decision after a new batch resets", async () => {
+    const invoke = vi.fn(async (method: string, _params?: unknown) => {
+      if (method === "sftp/exists") return { exists: true };
+      if (method === "sftp/rename-unique") return { name: "b (1).txt" };
+      return {};
+    });
+    globalWindow.dbxPlugin = { invoke };
+    const uploadSource = vi.fn<UploadSourceFn>(async () => true);
+    const { chain } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    // A 批 5 个文件（并发上限 3）：B 批 reset 后 A 仍会有新文件被派发。
+    const first = chain.uploadLocalFiles(
+      ["a1", "a2", "a3", "a4", "a5"].map((name) => new File([name], `${name}.txt`)),
+      "/dir",
+      { forceAskDuplicates: true },
+    );
+    await vi.waitFor(() => expect(chain.uploadDuplicatePrompt.value?.fileName).toMatch(/^a[12]\.txt$/));
+    const second = chain.uploadLocalFiles([new File(["3"], "b.txt")], "/dir", { forceAskDuplicates: true });
+
+    chain.uploadDuplicateApplyAll.value = true;
+    chain.resolveUploadDuplicate("overwrite");
+    await first;
+
+    // A 的后续文件必须沿用 A 的决策（不再弹窗）；轮到 B 时仍要重新询问。
+    await vi.waitFor(() => expect(chain.uploadDuplicatePrompt.value?.fileName).toBe("b.txt"));
+    chain.resolveUploadDuplicate("rename");
+    await second;
+
+    expect(uploadSource.mock.calls.some((call) => call[0] === "b (1).txt")).toBe(true);
+    expect(uploadSource.mock.calls.some((call) => call[0] === "b.txt")).toBe(false);
+    // reset 之后新派发的 A 文件也沿用 A 的决策（不弹窗、不改名）。
+    const uploadedNames = uploadSource.mock.calls.map((call) => call[0]);
+    for (const name of ["a1", "a2", "a3", "a4", "a5"]) {
+      expect(uploadedNames).toContain(`${name}.txt`);
+    }
+  });
+});
+
+describe("useUploadChain cross-batch decision isolation", () => {
+  it("does not reuse another batch's apply-all answer", async () => {
+    const invoke = vi.fn(async (method: string, _params?: unknown) => {
+      if (method === "sftp/exists") return { exists: true };
+      if (method === "sftp/rename-unique") return { name: "b (1).txt" };
+      return {};
+    });
+    globalWindow.dbxPlugin = { invoke };
+    const uploadSource = vi.fn<UploadSourceFn>(async () => true);
+    const { chain } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    // A 批：弹窗打开后先不回答。
+    const first = chain.uploadLocalFiles([new File(["x"], "a.txt")], "/dir", { forceAskDuplicates: true });
+    await vi.waitFor(() => expect(chain.uploadDuplicatePrompt.value?.fileName).toBe("a.txt"));
+
+    // B 批开始（reset 推进 token），询问排队在 A 之后。
+    const second = chain.uploadLocalFiles([new File(["y"], "b.txt")], "/dir", { forceAskDuplicates: true });
+
+    // A 勾选“应用到本批”+ 覆盖：只应影响 A 批。
+    chain.uploadDuplicateApplyAll.value = true;
+    chain.resolveUploadDuplicate("overwrite");
+    await first;
+
+    // B 必须重新询问（不能复用 A 的覆盖决定）。
+    await vi.waitFor(() => expect(chain.uploadDuplicatePrompt.value?.fileName).toBe("b.txt"));
+    chain.resolveUploadDuplicate("rename");
+    await second;
+
+    expect(uploadSource.mock.calls.some((call) => call[0] === "b (1).txt")).toBe(true);
+    expect(uploadSource.mock.calls.some((call) => call[0] === "b.txt")).toBe(false);
+  });
+});
+
+describe("useUploadChain folder/file decision isolation", () => {
+  it("does not reuse a folder overwrite choice for bare-file conflicts", async () => {
+    const invoke = vi.fn(async (method: string, params?: unknown) => {
+      if (method === "sftp/exists") {
+        const path = (params as { path?: string }).path ?? "";
+        return { exists: path === "/target/photos" || path === "/target/b.txt" };
+      }
+      if (method === "sftp/rename-unique") return { name: "b (1).txt" };
+      return {};
+    });
+    globalWindow.dbxPlugin = { invoke };
+    const uploadSource = vi.fn<UploadSourceFn>(async () => true);
+    const { chain } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    chain.uploadDuplicateApplyAll.value = true;
+    const pending = chain.uploadFolderFiles([folderEntry("photos/a.jpg"), folderEntry("b.txt")], "/target", { forceAskDuplicates: true });
+    await vi.waitFor(() => expect(chain.uploadDuplicatePrompt.value).not.toBeNull());
+    expect(chain.uploadDuplicatePrompt.value!.fileName).toBe("photos");
+    chain.resolveUploadDuplicate("overwrite");
+    // 文件夹决策不能串到裸文件：这里必须再问一次。
+    await vi.waitFor(() => expect(chain.uploadDuplicatePrompt.value).not.toBeNull());
+    expect(chain.uploadDuplicatePrompt.value!.fileName).toBe("b.txt");
+    chain.resolveUploadDuplicate("rename");
+    await pending;
+
+    expect(uploadSource.mock.calls.some((call) => call[0] === "b (1).txt")).toBe(true);
+    expect(uploadSource.mock.calls.some((call) => call[0] === "b.txt")).toBe(false);
+  });
+});
+
+describe("useUploadChain multi-item resilience", () => {
+  it("keeps uploading the remaining selection after one file fails", async () => {
+    const uploadSource = vi.fn<UploadSourceFn>(async (name: string) => {
+      if (name === "a.txt") throw new Error("permission denied");
+      return true;
+    });
+    const { chain, showNotice, showError } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    await chain.uploadLocalFiles([new File(["x"], "a.txt"), new File(["y"], "b.txt")], "/dir");
+
+    // 单项失败不再中止整批：两个文件都尝试传，成功数/失败数如实汇报。
+    expect(uploadSource).toHaveBeenCalledTimes(2);
+    expect(uploadSource.mock.calls.map((call) => call[0])).toEqual(["a.txt", "b.txt"]);
+    expect(showError).toHaveBeenCalledTimes(1);
+    expect(showNotice).toHaveBeenCalledWith("uploadBatch.partial");
+  });
+});
+
+describe("useUploadChain declined uploads", () => {
+  it("reports skipped when uploadSource declines", async () => {
+    const uploadSource = vi.fn<UploadSourceFn>(async () => false);
+    const { chain, showNotice } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    await chain.uploadLocalFiles([new File(["x"], "a.txt")], "/dir");
+
+    expect(showNotice).toHaveBeenCalledWith("uploadBatch.skipped");
+  });
+
+  it("keeps uploading the next folder after one archive upload is cancelled", async () => {
+    globalWindow.dbxPlugin = {
+      invoke: vi.fn(async (method: string) => (method === "sftp/exists" ? { exists: false } : {})),
+    };
+    const uploadSource = vi.fn<UploadSourceFn>(async (name: string) => {
+      if (name.includes("photos")) throw Object.assign(new Error("cancelled"), { code: "transfer-cancelled" });
+      return true;
+    });
+    const { chain, showNotice, showError } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    await chain.uploadFolderFiles([folderEntry("photos/a.jpg"), folderEntry("docs/b.md")], "/target");
+
+    // 每个根是独立任务：取消 photos 之后 docs 照常上传。
+    expect(uploadSource).toHaveBeenCalledTimes(2);
+    expect(showNotice).toHaveBeenCalledWith("transferStatus.cancelled");
+    expect(showError).not.toHaveBeenCalled();
+  });
+
+  it("treats an archive cancel as a cancel, cleans the temp archive, and does not show an error", async () => {
+    globalWindow.dbxPlugin = {
+      invoke: vi.fn(async (method: string) => (method === "sftp/exists" ? { exists: false } : {})),
+    };
+    const uploadSource = vi.fn<UploadSourceFn>(async () => {
+      throw Object.assign(new Error("cancelled"), { code: "transfer-cancelled" });
+    });
+    const { chain, showNotice, showError } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    await chain.uploadFolderFiles([folderEntry("photos/a.jpg")], "/target");
+
+    expect(showError).not.toHaveBeenCalled();
+    expect(showNotice).toHaveBeenCalledWith("transferStatus.cancelled");
+    const methods = (globalWindow.dbxPlugin as { invoke: { mock: { calls: unknown[][] } } }).invoke.mock.calls
+      .map((call) => call[0]);
+    expect(methods).toContain("sftp/delete");
+  });
+});
+
+describe("useUploadChain folder archive duplicate policy", () => {
+  it("resolves a bare existing file on the per-file lane instead of overwriting it", async () => {
+    const invoke = vi.fn(async (method: string, params?: unknown) => {
+      if (method === "sftp/exists") {
+        return { exists: (params as { path?: string }).path === "/target/b.txt" };
+      }
+      if (method === "sftp/rename-unique") return { name: "b (1).txt" };
+      return {};
+    });
+    globalWindow.dbxPlugin = { invoke };
+    const uploadSource = vi.fn<UploadSourceFn>(async () => true);
+    const { chain } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    // 混合拖入：文件夹内的文件走归档，裸文件走逐文件（同名必问）。
+    const pending = chain.uploadFolderFiles([folderEntry("root/a.txt"), folderEntry("b.txt")], "/target", { forceAskDuplicates: true });
+    await vi.waitFor(() => expect(chain.uploadDuplicatePrompt.value).not.toBeNull());
+    expect(chain.uploadDuplicatePrompt.value!.fileName).toBe("b.txt");
+    chain.resolveUploadDuplicate("rename");
+    await pending;
+
+    expect(uploadSource).toHaveBeenCalledTimes(2);
+    const [archive, file] = uploadSource.mock.calls;
+    expect(archive![0]).toMatch(/^\.sshx-upload-root-[a-z0-9-]+\.tar$/);
+    expect(file![0]).toBe("b (1).txt");
+    expect(file![4]).toBe("/target");
+  });
+
+  it("fails closed for a per-file exists probe error in the fallback lane", async () => {
+    const invoke = vi.fn(async (method: string, params?: unknown) => {
+      if (method === "sftp/exists") {
+        const path = (params as { path?: string }).path ?? "";
+        if (path.endsWith("/a.jpg")) throw new Error("probe failed");
+        return { exists: false };
+      }
+      return {};
+    });
+    globalWindow.dbxPlugin = { invoke };
+    const uploadSource = vi.fn<UploadSourceFn>(async () => true);
+    const { chain } = mountUploadChain({
+      session: { sessionId: "s1" },
+      sftpNameEncodingState: "latin-1",
+      transferDuplicateState: "ask",
+      transferDuplicatePolicy: "ask",
+      uploadSource,
+    });
+
+    await chain.uploadFolderFiles([folderEntry("photos/a.jpg")], "/target");
+
+    expect(uploadSource).toHaveBeenCalledTimes(1);
+    // 预检失败不得声称「已确认不存在」→ 交给 uploadSource 的常规策略再检查。
+    expect(uploadSource.mock.calls[0]![5]).toMatchObject({ duplicatePreCheckedAbsent: false });
+  });
+});
+
+describe("useUploadChain batch name reservation", () => {
+  it("hands one shared reservation set to every upload in the batch", async () => {
+    const uploadSource = vi.fn<UploadSourceFn>(async () => true);
+    const { chain } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    await chain.uploadLocalFiles([new File(["x"], "a.txt"), new File(["y"], "a.txt")], "/dir");
+
+    expect(uploadSource).toHaveBeenCalledTimes(2);
+    const [first, second] = uploadSource.mock.calls;
+    expect(first![5]).toMatchObject({ reserved: expect.any(Set) });
+    // 同一个 Set 实例：远端解析出的最终名字也会进入预留，避免同批互相覆盖。
+    expect((first![5] as { reserved: Set<string> }).reserved)
+      .toBe((second![5] as { reserved: Set<string> }).reserved);
+  });
+
+  it("keeps rooted files in archives and sends same-named bare files to the per-file lane", async () => {
+    globalWindow.dbxPlugin = {
+      invoke: vi.fn(async (method: string) => (method === "sftp/exists" ? { exists: false } : {})),
+    };
+    const uploadSource = vi.fn<UploadSourceFn>(async () => true);
+    const { chain } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    await chain.uploadFolderFiles([folderEntry("root/a.txt"), folderEntry("b.txt"), folderEntry("b.txt")], "/target");
+
+    // 一条归档任务 + 两个裸文件任务；批内同名由 uploadSource 的 reserved 兜底。
+    expect(uploadSource).toHaveBeenCalledTimes(3);
+    expect(uploadSource.mock.calls[0]![5]).toMatchObject({ displayFolder: true, displayName: "root" });
+    const bareCalls = uploadSource.mock.calls.slice(1);
+    expect(bareCalls.map((call) => call[0])).toEqual(["b.txt", "b.txt"]);
+    const reservedSets = bareCalls.map((call) => (call[5] as { reserved?: Set<string> }).reserved);
+    expect(reservedSets[0]).toBe(reservedSets[1]);
+  });
+
+  it("does not count a declined uploadSource(false) as uploaded", async () => {
+    globalWindow.dbxPlugin = { invoke: vi.fn(async (method: string) => (method === "sftp/exists" ? { exists: false } : {})) };
+    const uploadSource = vi.fn<UploadSourceFn>(async () => false);
+    const { chain, showNotice } = mountUploadChain({
+      session: { sessionId: "s1" },
+      sftpNameEncodingState: "latin-1",
+      uploadSource,
+    });
+
+    await chain.uploadFolderFiles([folderEntry("photos/a.jpg")], "/target");
+
+    // uploadSource=false（用户放弃/会话丢失）按跳过记，完成提示不得声称上传成功。
+    expect(showNotice).toHaveBeenCalledWith(expect.stringContaining("folderUpload.skippedNote"));
+  });
+
+  it("fails closed when a bare file's remote state cannot be verified under force-ask", async () => {
+    globalWindow.dbxPlugin = {
+      invoke: vi.fn(async (method: string, params?: unknown) => {
+        if (method === "sftp/exists") {
+          const path = (params as { path?: string }).path ?? "";
+          if (path === "/target/b.txt") throw new Error("probe failed");
+          return { exists: false };
+        }
+        return {};
+      }),
+    };
+    const uploadSource = vi.fn<UploadSourceFn>(async () => true);
+    const { chain, showError } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    await chain.uploadFolderFiles([folderEntry("root/a.txt"), folderEntry("b.txt")], "/target", { forceAskDuplicates: true });
+
+    // 无法确认的裸文件取消上传并报错；根目录内文件照常走归档。
+    expect(showError).toHaveBeenCalled();
+    expect(uploadSource.mock.calls.some((call) => call[0] === "b.txt")).toBe(false);
+  });
+
+  it("falls back to the native picker when the first host read fails", async () => {
+    const pick = vi.fn(async () => ({ files: [{ handleId: "h1", name: "a.txt", size: 3 }] }));
+    globalWindow.dbxPlugin = {
+      invoke: vi.fn(async () => ({})),
+      fileTransfer: {
+        pick,
+        read: vi.fn(async () => {
+          throw Object.assign(new Error("unknown plugin file handle"), { code: "upload-read-failed" });
+        }),
+        cancel: vi.fn(async () => undefined),
+      },
+      decodeBase64: () => new Uint8Array(0),
+    };
+    const uploadSource = vi.fn<UploadSourceFn>(async (_name, size, readChunk) => {
+      await readChunk(0, size);
+      return true;
+    });
+    const { chain, showNotice } = mountUploadChain({ session: { sessionId: "s1" }, uploadSource });
+
+    await chain.chooseUpload("/dir");
+
+    expect(showNotice).toHaveBeenCalledWith("uploadBridgeFallback");
   });
 });

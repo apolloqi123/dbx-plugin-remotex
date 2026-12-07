@@ -72,6 +72,8 @@ pub(crate) struct RdpSessionEntry {
     pub(crate) use_nla: bool,
     pub(crate) cert_policy: CertPolicy,
     pub(crate) clipboard_enabled: bool,
+    /// Frontend can inflate zlib single-frame payloads (old webviews false).
+    pub(crate) compress_frames: AtomicBool,
     pub(crate) reconnect_attempts: u32,
     pub(crate) created_at_secs: u64,
     /// Bumped before every (re)connect; superseded workers exit without

@@ -9,6 +9,7 @@ import type { RdpSessionStateView } from "../../../features/remote-desktop/lib/r
 import type { SessionSummary } from "../../../features/connections/lib/sessionRestore";
 import type { UploadAckWaiters } from "../../../features/transfers/lib/uploadAck";
 import { pickLiveSessionForReattach, pickProtocolSessionForReattach } from "../../../features/connections/lib/sessionRestore";
+import { resolveRestoredConnectionProtocol } from "./restoredProtocolRetry";
 import type { ReplayResult } from "../../../features/connections/lib/sshConnectionTypes";
 import {
   extractMcpSettingsMirror,
@@ -50,6 +51,9 @@ export function useWorkbenchBootstrap(options: {
   attachSession: (sessionId: string, retryReference?: string) => Promise<unknown>;
   requestHostReopenConnection: () => Promise<boolean>;
   resetTransportReuseState: (context: Record<string, unknown>) => void;
+  /** 恢复态标签不重开会话，但仍需解析权威协议以驱动 VNC/RDP 连接级门控。 */
+  storedConnectionProtocol: Ref<string>;
+  resolveStoredConnectionProtocol: (connectionId: string, bootRestore: boolean) => Promise<{ protocol: string }>;
   // 本地终端会话（useLocalShellSession）。
   localSession: Ref<{ sessionId: string; shell: string } | null>;
   localState: Ref<"starting" | "running" | "exited">;
@@ -127,6 +131,8 @@ export function useWorkbenchBootstrap(options: {
   folderUploadSupported: Ref<boolean>;
   resetDragHighlightOnWindowLeave: (event: DragEvent) => void;
   markDisposed: () => void;
+  /** 供恢复态协议后台重试停止使用（卸载后不再写状态）。 */
+  isDisposed: () => boolean;
   clearTerminalDiagTimer: () => void;
 }) {
   const {
@@ -147,6 +153,8 @@ export function useWorkbenchBootstrap(options: {
     attachSession,
     requestHostReopenConnection,
     resetTransportReuseState,
+    storedConnectionProtocol,
+    resolveStoredConnectionProtocol,
     localSession,
     localState,
     localShellRestored,
@@ -212,6 +220,7 @@ export function useWorkbenchBootstrap(options: {
     folderUploadSupported,
     resetDragHighlightOnWindowLeave,
     markDisposed,
+    isDisposed,
     clearTerminalDiagTimer,
   } = options;
 
@@ -236,6 +245,9 @@ export function useWorkbenchBootstrap(options: {
     if (!window.dbxPlugin) throw new Error(t("hostApiUnavailable"));
     return window.dbxPlugin;
   }
+
+  /** 恢复态冷缓存：宿主可能在标签恢复后才重推连接凭据，sidecar 才会暂存
+   *  协议。有界后台重试，命中即写回（cleanup 会自动收起右栏）。 */
 
   async function initialize() {
     const api = await waitForHostApi();
@@ -334,8 +346,16 @@ export function useWorkbenchBootstrap(options: {
     if (!connectionId.value || !workbenchId.value) throw new Error(t("errors.hostBridgeMissing"));
     const state = initialState();
     if (restored.value) {
-      terminalState.value = "disconnected";
-      terminalError.value = t("restartDisconnected");
+      terminalState.value = "disconnected"; terminalError.value = t("restartDisconnected");
+      const targetConnectionId = connectionId.value;
+      if (targetConnectionId) {
+        await resolveRestoredConnectionProtocol({
+          connectionId: targetConnectionId, isDisposed,
+          isCurrent: () => connectionId.value === targetConnectionId,
+          resolve: resolveStoredConnectionProtocol,
+          apply: (protocol) => { storedConnectionProtocol.value = protocol; },
+        });
+      }
       return;
     }
     // Webview 重建必须先按 workbenchId 接回所有非 SSH 协议会话；这些会话不
@@ -434,7 +454,7 @@ export function useWorkbenchBootstrap(options: {
     } else if (live.kind === "rdp") {
       rdpSession.value = { sessionId: live.session.sessionId, host: live.session.host || "", port: live.session.port || 3389 };
       rdpState.value = { state: "running", error: "", errorKind: "", attempt: 0, maxAttempts: 0 };
-      await window.dbxPlugin.invoke("rdp/replay", { sessionId: live.session.sessionId });
+      await window.dbxPlugin.invoke("rdp/replay", { sessionId: live.session.sessionId, compressFrames: true });
     } else {
       serialSession.value = {
         sessionId: live.session.sessionId,

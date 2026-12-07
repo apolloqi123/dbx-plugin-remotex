@@ -80,6 +80,54 @@ describe("remote desktop surfaces", () => {
     }
   });
 
+  it("RDP: accepts a batched frame (multi-rect) on the shared decoder", async () => {
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    const wrapper = mount(RdpSurface, { props: { scaleMode: "fit" } });
+    try {
+      const width = 16;
+      const height = 16;
+      const first = new Uint8Array(4 * 2 * 2);
+      const second = new Uint8Array(4 * 1 * 1);
+      const frame = new Uint8Array(44 + 24 * 2 + first.length + second.length);
+      const view = new DataView(frame.buffer);
+      view.setBigUint64(0, 5n, true);
+      view.setUint32(8, width, true);
+      view.setUint32(12, height, true);
+      view.setUint32(24, width, true);
+      view.setUint32(28, height, true);
+      view.setUint32(36, 3, true); // batch marker
+      view.setUint32(40, 2, true);
+      let offset = 44;
+      const rects = [
+        { x: 0, y: 0, w: 2, h: 2, payload: first },
+        { x: 4, y: 4, w: 1, h: 1, payload: second },
+      ];
+      for (const rect of rects) {
+        view.setUint32(offset, rect.x, true);
+        view.setUint32(offset + 4, rect.y, true);
+        view.setUint32(offset + 8, rect.w, true);
+        view.setUint32(offset + 12, rect.h, true);
+        view.setUint32(offset + 16, rect.w * 4, true);
+        view.setUint32(offset + 20, rect.payload.length, true);
+        offset += 24;
+        frame.set(rect.payload, offset);
+        offset += rect.payload.length;
+      }
+      const accepted = (wrapper.vm as unknown as { acceptFrame(frame: Uint8Array): boolean }).acceptFrame(frame);
+      expect(accepted).toBe(true);
+      await nextTick();
+      const canvas = wrapper.get("canvas").element as HTMLCanvasElement;
+      expect(canvas.width).toBe(width);
+      expect(canvas.height).toBe(height);
+    } finally {
+      wrapper.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("RDP: macOS Cmd sends Control down and releases it on Cmd keyup", async () => {
     const wrapper = mount(RdpSurface, { props: { scaleMode: "fit" } });
     try {
@@ -149,6 +197,246 @@ describe("remote desktop surfaces", () => {
       // 2×2 desktop in a 400×200 pane: contain scales to 200×200 (upscaled).
       expect(canvas.style.width).toBe("200px");
       expect(canvas.style.height).toBe("200px");
+    } finally {
+      wrapper.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("VNC: cover scales the canvas until both axes are covered (overflow scrolls)", async () => {
+    const observer = { callback: null as ResizeObserverCallback | null };
+    class FakeResizeObserver {
+      constructor(next: ResizeObserverCallback) { observer.callback = next; }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    const wrapper = mount(VncSurface, { props: { scaleMode: "cover" } });
+    try {
+      observer.callback?.([{ contentRect: { width: 400, height: 200 } } as ResizeObserverEntry], {} as ResizeObserver);
+      const frame = new Uint8Array(44 + 2 * 2 * 4);
+      const view = new DataView(frame.buffer);
+      view.setBigUint64(0, 1n, true);
+      view.setUint32(8, 2, true);
+      view.setUint32(12, 2, true);
+      view.setUint32(24, 2, true);
+      view.setUint32(28, 2, true);
+      view.setUint32(32, 8, true);
+      view.setUint32(36, 2, true);
+      view.setUint32(40, 16, true);
+      (wrapper.vm as unknown as { acceptFrame(frame: Uint8Array): boolean }).acceptFrame(frame);
+      await nextTick();
+      const canvas = wrapper.get("canvas").element as HTMLCanvasElement;
+      // 2×2 desktop in a 400×200 pane: cover scales to 400×400 (scrolls vertically).
+      expect(canvas.style.width).toBe("400px");
+      expect(canvas.style.height).toBe("400px");
+      expect(wrapper.get(".vnc-surface-holder").classes()).toContain("vnc-scale-cover");
+    } finally {
+      wrapper.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("VNC: cover scrolls the overflowed canvas locally before forwarding the wheel", async () => {
+    const observer = { callback: null as ResizeObserverCallback | null };
+    class FakeResizeObserver {
+      constructor(next: ResizeObserverCallback) { observer.callback = next; }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    const wrapper = mount(VncSurface, { props: { scaleMode: "cover" } });
+    try {
+      observer.callback?.([{ contentRect: { width: 400, height: 200 } } as ResizeObserverEntry], {} as ResizeObserver);
+      const frame = new Uint8Array(44 + 2 * 2 * 4);
+      const view = new DataView(frame.buffer);
+      view.setBigUint64(0, 1n, true);
+      view.setUint32(8, 2, true);
+      view.setUint32(12, 2, true);
+      view.setUint32(24, 2, true);
+      view.setUint32(28, 2, true);
+      view.setUint32(32, 8, true);
+      view.setUint32(36, 2, true);
+      view.setUint32(40, 16, true);
+      (wrapper.vm as unknown as { acceptFrame(frame: Uint8Array): boolean }).acceptFrame(frame);
+      await nextTick();
+
+      const holder = wrapper.get(".vnc-surface-holder").element as HTMLElement;
+      Object.defineProperty(holder, "clientHeight", { value: 200, configurable: true });
+      Object.defineProperty(holder, "scrollHeight", { value: 400, configurable: true });
+      Object.defineProperty(holder, "clientWidth", { value: 400, configurable: true });
+      Object.defineProperty(holder, "scrollWidth", { value: 400, configurable: true });
+      Object.defineProperty(holder, "scrollTop", { value: 100, writable: true, configurable: true });
+      Object.defineProperty(holder, "scrollLeft", { value: 0, writable: true, configurable: true });
+      const canvas = wrapper.get("canvas").element as HTMLCanvasElement;
+      // happy-dom returns a zero rect; give the canvas a real box so the wheel
+      // can be mapped to a remote pointer position.
+      canvas.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 400, height: 200, right: 400, bottom: 200, x: 0, y: 0, toJSON() {} }) as DOMRect;
+
+      // Mid-scroll: the wheel must scroll the local viewport, not the remote.
+      // happy-dom does not implement defaultPrevented reliably, so spy on the
+      // call itself; the pure scroll decision has its own unit tests.
+      const local = new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true, clientX: 10, clientY: 10 });
+      const localPrevent = vi.spyOn(local, "preventDefault");
+      canvas.dispatchEvent(local);
+      expect(localPrevent).not.toHaveBeenCalled();
+      expect(wrapper.emitted("input")).toBeUndefined();
+
+      // At the bottom edge the wheel goes to the remote desktop.
+      holder.scrollTop = 200;
+      const remote = new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true, clientX: 10, clientY: 10 });
+      const remotePrevent = vi.spyOn(remote, "preventDefault");
+      canvas.dispatchEvent(remote);
+      expect(remotePrevent).toHaveBeenCalledTimes(1);
+      expect(wrapper.emitted("input")?.length).toBe(2);
+    } finally {
+      wrapper.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("VNC: Alt panning releases the forwarded Alt before swallowing the arrow", async () => {
+    const observer = { callback: null as ResizeObserverCallback | null };
+    class FakeResizeObserver {
+      constructor(next: ResizeObserverCallback) { observer.callback = next; }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    const wrapper = mount(VncSurface, { props: { scaleMode: "cover" } });
+    try {
+      observer.callback?.([{ contentRect: { width: 400, height: 200 } } as ResizeObserverEntry], {} as ResizeObserver);
+      const frame = new Uint8Array(44 + 2 * 2 * 4);
+      const view = new DataView(frame.buffer);
+      view.setBigUint64(0, 1n, true);
+      view.setUint32(8, 2, true);
+      view.setUint32(12, 2, true);
+      view.setUint32(24, 2, true);
+      view.setUint32(28, 2, true);
+      view.setUint32(32, 8, true);
+      view.setUint32(36, 2, true);
+      view.setUint32(40, 16, true);
+      (wrapper.vm as unknown as { acceptFrame(frame: Uint8Array): boolean }).acceptFrame(frame);
+      await nextTick();
+
+      const holder = wrapper.get(".vnc-surface-holder").element as HTMLElement;
+      Object.defineProperty(holder, "clientHeight", { value: 200, configurable: true });
+      Object.defineProperty(holder, "scrollHeight", { value: 400, configurable: true });
+      Object.defineProperty(holder, "clientWidth", { value: 400, configurable: true });
+      Object.defineProperty(holder, "scrollWidth", { value: 400, configurable: true });
+      Object.defineProperty(holder, "scrollTop", { value: 100, writable: true, configurable: true });
+      const canvas = wrapper.get("canvas").element as HTMLCanvasElement;
+
+      canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        code: "ArrowDown",
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      }));
+      // Alt press + Alt release, and no ArrowDown forwarded to the remote.
+      expect(wrapper.emitted("input")).toEqual([
+        [{ kind: "key", keysym: 0xffe9, pressed: true }],
+        [{ kind: "key", keysym: 0xffe9, pressed: false }],
+      ]);
+    } finally {
+      wrapper.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("VNC: a collapsed holder measurement does not pin the canvas to a few pixels", async () => {
+    const observer = { callback: null as ResizeObserverCallback | null };
+    class FakeResizeObserver {
+      constructor(next: ResizeObserverCallback) { observer.callback = next; }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    const wrapper = mount(VncSurface, { props: { scaleMode: "fit" } });
+    try {
+      // Transitional/collapsed pane: 1×1 must be treated as "not measured".
+      observer.callback?.([{ contentRect: { width: 1, height: 1 } } as ResizeObserverEntry], {} as ResizeObserver);
+      const frame = new Uint8Array(44 + 2 * 2 * 4);
+      const view = new DataView(frame.buffer);
+      view.setBigUint64(0, 1n, true);
+      view.setUint32(8, 1920, true);
+      view.setUint32(12, 1080, true);
+      view.setUint32(24, 2, true);
+      view.setUint32(28, 2, true);
+      view.setUint32(32, 8, true);
+      view.setUint32(36, 2, true);
+      view.setUint32(40, 16, true);
+      (wrapper.vm as unknown as { acceptFrame(frame: Uint8Array): boolean }).acceptFrame(frame);
+      await nextTick();
+
+      const canvas = wrapper.get("canvas").element as HTMLCanvasElement;
+      expect(canvas.style.width).toBe("");
+      expect(canvas.style.height).toBe("");
+    } finally {
+      wrapper.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("VNC: switching to cover re-measures and fills the pane", async () => {
+    const observer = { callback: null as ResizeObserverCallback | null };
+    class FakeResizeObserver {
+      constructor(next: ResizeObserverCallback) { observer.callback = next; }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    const wrapper = mount(VncSurface, { props: { scaleMode: "fit" } });
+    try {
+      observer.callback?.([{ contentRect: { width: 480, height: 300 } } as ResizeObserverEntry], {} as ResizeObserver);
+      const frame = new Uint8Array(44 + 640 * 360 * 4);
+      const view = new DataView(frame.buffer);
+      view.setBigUint64(0, 1n, true);
+      view.setUint32(8, 640, true);
+      view.setUint32(12, 360, true);
+      view.setUint32(24, 640, true);
+      view.setUint32(28, 360, true);
+      view.setUint32(32, 640 * 4, true);
+      view.setUint32(36, 2, true);
+      view.setUint32(40, 640 * 360 * 4, true);
+      (wrapper.vm as unknown as { acceptFrame(frame: Uint8Array): boolean }).acceptFrame(frame);
+      await nextTick();
+
+      const canvas = wrapper.get("canvas").element as HTMLCanvasElement;
+      expect(canvas.style.width).toBe("480px");
+
+      await wrapper.setProps({ scaleMode: "cover" });
+      await nextTick();
+      expect(canvas.style.width).toBe("533px");
+      expect(canvas.style.height).toBe("300px");
     } finally {
       wrapper.unmount();
       vi.unstubAllGlobals();

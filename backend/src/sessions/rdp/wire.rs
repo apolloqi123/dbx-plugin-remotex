@@ -77,6 +77,9 @@ pub struct RdpStartRequest {
     pub clipboard: Option<bool>,
     /// Automatic reconnects after transport failures (default 5, max 10).
     pub reconnect_attempts: Option<u32>,
+    /// Frontend capability: inflate zlib-compressed single patch frames.
+    #[serde(default)]
+    pub compress_frames: Option<bool>,
 }
 
 /// `rdp/input` payload (alias `rdp/write`). Shape follows NyaTerm's

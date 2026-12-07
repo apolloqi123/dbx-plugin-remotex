@@ -62,6 +62,7 @@ use vnc::{
 };
 use zeroize::Zeroizing;
 
+mod batch;
 mod clipboard;
 mod frame;
 mod resize;
@@ -72,6 +73,8 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
+#[allow(unused_imports)]
+pub(crate) use batch::*;
 #[allow(unused_imports)]
 pub(crate) use frame::*;
 #[allow(unused_imports)]

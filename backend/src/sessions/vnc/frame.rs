@@ -21,6 +21,8 @@ pub(crate) const FRAME_HEADER_BYTES: usize = 44;
 
 /// Wire values shared with the frontend decoder and NyaTerm's renderer.
 pub(crate) const PIXEL_FORMAT_RGBA8888: u32 = 2;
+/// Single patch whose payload is a zlib stream of `stride * height` RGBA bytes.
+pub(crate) const PIXEL_FORMAT_RGBA_ZLIB: u32 = 5;
 
 /// One framebuffer update ready for the `vnc/frame/{sessionId}` binary
 /// channel. Validation mirrors NyaTerm's `encode_frame_patch` exactly.
@@ -40,39 +42,16 @@ pub(crate) struct FramePatch<'a> {
 /// re-validated (the framebuffer itself is bounded, but each rect arrives
 /// from the wire and must be checked again). Pure — unit-tested.
 pub(crate) fn encode_frame_patch(patch: &FramePatch<'_>) -> Result<Vec<u8>, String> {
-    if patch.desktop_width == 0 || patch.desktop_height == 0 {
-        return Err("VNC framebuffer dimensions must be non-zero".to_string());
-    }
-    if patch.width == 0 || patch.height == 0 {
-        return Err("VNC frame rectangle must be non-zero".to_string());
-    }
-    let right = patch
-        .x
-        .checked_add(patch.width)
-        .ok_or_else(|| "VNC frame horizontal bounds overflow".to_string())?;
-    let bottom = patch
-        .y
-        .checked_add(patch.height)
-        .ok_or_else(|| "VNC frame vertical bounds overflow".to_string())?;
-    if right > patch.desktop_width || bottom > patch.desktop_height {
-        return Err("VNC frame rectangle exceeds framebuffer bounds".to_string());
-    }
-    let row_bytes = usize::try_from(patch.width)
-        .ok()
-        .and_then(|width| width.checked_mul(BYTES_PER_PIXEL))
-        .ok_or_else(|| "VNC frame row size overflows".to_string())?;
-    let stride =
-        usize::try_from(patch.stride).map_err(|_| "VNC frame stride is invalid".to_string())?;
-    if stride < row_bytes {
-        return Err("VNC frame stride is too small".to_string());
-    }
-    let required_payload = usize::try_from(patch.height)
-        .ok()
-        .and_then(|height| stride.checked_mul(height))
-        .ok_or_else(|| "VNC frame payload size overflows".to_string())?;
-    if patch.payload.len() < required_payload {
-        return Err("VNC frame payload is too small".to_string());
-    }
+    validate_frame_rect(
+        patch.desktop_width,
+        patch.desktop_height,
+        patch.x,
+        patch.y,
+        patch.width,
+        patch.height,
+        patch.stride,
+        patch.payload,
+    )?;
     let payload_len = u32::try_from(patch.payload.len())
         .map_err(|_| "VNC frame payload exceeds the wire limit".to_string())?;
 
@@ -91,6 +70,184 @@ pub(crate) fn encode_frame_patch(patch: &FramePatch<'_>) -> Result<Vec<u8>, Stri
     Ok(frame)
 }
 
+/// Geometry-only validation shared by raw and compressed rects. Returns the
+/// uncompressed payload size (`stride * height`); callers check payload length
+/// themselves because a zlib stream is deliberately shorter.
+fn validate_frame_geometry(
+    desktop_width: u32,
+    desktop_height: u32,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    stride: u32,
+) -> Result<usize, String> {
+    if desktop_width == 0 || desktop_height == 0 {
+        return Err("VNC framebuffer dimensions must be non-zero".to_string());
+    }
+    if width == 0 || height == 0 {
+        return Err("VNC frame rectangle must be non-zero".to_string());
+    }
+    let right = x
+        .checked_add(width)
+        .ok_or_else(|| "VNC frame horizontal bounds overflow".to_string())?;
+    let bottom = y
+        .checked_add(height)
+        .ok_or_else(|| "VNC frame vertical bounds overflow".to_string())?;
+    if right > desktop_width || bottom > desktop_height {
+        return Err("VNC frame rectangle exceeds framebuffer bounds".to_string());
+    }
+    let row_bytes = usize::try_from(width)
+        .ok()
+        .and_then(|width| width.checked_mul(BYTES_PER_PIXEL))
+        .ok_or_else(|| "VNC frame row size overflows".to_string())?;
+    let stride = usize::try_from(stride).map_err(|_| "VNC frame stride is invalid".to_string())?;
+    if stride < row_bytes {
+        return Err("VNC frame stride is too small".to_string());
+    }
+    usize::try_from(height)
+        .ok()
+        .and_then(|height| stride.checked_mul(height))
+        .ok_or_else(|| "VNC frame payload size overflows".to_string())
+}
+
+fn validate_frame_rect(
+    desktop_width: u32,
+    desktop_height: u32,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    stride: u32,
+    payload: &[u8],
+) -> Result<(), String> {
+    let required_payload =
+        validate_frame_geometry(desktop_width, desktop_height, x, y, width, height, stride)?;
+    if payload.len() < required_payload {
+        return Err("VNC frame payload is too small".to_string());
+    }
+    Ok(())
+}
+
+// —— 批量帧（batch frame）—————————————————————————————————————————————
+// macOS Screen Sharing 一次刷新可解码出数百个小矩形；单矩形一条 binary 消息
+// 时 IPC 通道成为瓶颈（真机实测 ~2300 rect/s 全部落进 webview 队列）。批量帧
+// 把同一瞬间收到的矩形合成一条消息：format 槽位写入 PIXEL_FORMAT_BATCH，原
+// payloadLen 槽位是 rectCount，随后每矩形 24 字节子头 + payload。桌面尺寸与
+// sequence 对整批共用；消息数下降 1-2 个数量级，payload 字节不变。
+
+/// Wire value of the batch marker stored in the old `format` field.
+pub(crate) const PIXEL_FORMAT_BATCH: u32 = 3;
+/// Sub-header per rect inside a batch frame: x, y, width, height, stride, len.
+pub(crate) const BATCH_RECT_HEADER_BYTES: usize = 24;
+
+/// One rect of a batch frame: pixel payload plus its placement.
+pub(crate) struct BatchRect<'a> {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub payload: &'a [u8],
+    /// `payload` is a zlib stream of `stride * height` RGBA bytes.
+    pub compressed: bool,
+}
+
+/// High bit of a batch rect's payloadLength marks a zlib payload.
+pub(crate) const BATCH_COMPRESSED_FLAG: u32 = 1 << 31;
+
+/// zlib at the fastest level. Returns None when compression would not win
+/// (tiny/solid tiles) so callers keep the raw payload.
+pub(crate) fn zlib_compress(data: &[u8]) -> Option<Vec<u8>> {
+    use flate2::write::ZlibEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+    if data.len() < 256 {
+        return None;
+    }
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(data).ok()?;
+    let compressed = encoder.finish().ok()?;
+    (compressed.len() + 16 < data.len()).then_some(compressed)
+}
+
+/// Encodes one batch frame: `44-byte header | per-rect 24-byte sub-headers |
+/// payloads`. Every rect is re-validated against the desktop bounds.
+pub(crate) fn encode_frame_batch(
+    sequence: u64,
+    desktop_width: u32,
+    desktop_height: u32,
+    rects: &[BatchRect<'_>],
+) -> Result<Vec<u8>, String> {
+    if rects.is_empty() {
+        return Err("VNC batch frame must contain at least one rect".to_string());
+    }
+    let total_payload: usize = rects
+        .iter()
+        .map(|rect| rect.payload.len())
+        .try_fold(0usize, usize::checked_add)
+        .ok_or_else(|| "VNC batch frame payload size overflows".to_string())?;
+    let mut frame = Vec::with_capacity(
+        FRAME_HEADER_BYTES + rects.len() * BATCH_RECT_HEADER_BYTES + total_payload,
+    );
+    frame.extend_from_slice(&sequence.to_le_bytes());
+    frame.extend_from_slice(&desktop_width.to_le_bytes());
+    frame.extend_from_slice(&desktop_height.to_le_bytes());
+    frame.extend_from_slice(&0u32.to_le_bytes()); // x: batch has no single origin
+    frame.extend_from_slice(&0u32.to_le_bytes()); // y
+    frame.extend_from_slice(&desktop_width.to_le_bytes()); // bounding box = desktop
+    frame.extend_from_slice(&desktop_height.to_le_bytes());
+    frame.extend_from_slice(&0u32.to_le_bytes()); // stride: per rect
+    frame.extend_from_slice(&PIXEL_FORMAT_BATCH.to_le_bytes());
+    let rect_count = u32::try_from(rects.len())
+        .map_err(|_| "VNC batch frame rect count exceeds the wire limit".to_string())?;
+    frame.extend_from_slice(&rect_count.to_le_bytes());
+    for rect in rects {
+        if rect.compressed {
+            // Compressed bytes are shorter than stride * height by design, but
+            // the placement geometry still has to stay inside the framebuffer.
+            validate_frame_geometry(
+                desktop_width,
+                desktop_height,
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                rect.stride,
+            )?;
+            if rect.payload.is_empty() {
+                return Err("VNC batch frame compressed rect is empty".to_string());
+            }
+        } else {
+            validate_frame_rect(
+                desktop_width,
+                desktop_height,
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                rect.stride,
+                rect.payload,
+            )?;
+        }
+        frame.extend_from_slice(&rect.x.to_le_bytes());
+        frame.extend_from_slice(&rect.y.to_le_bytes());
+        frame.extend_from_slice(&rect.width.to_le_bytes());
+        frame.extend_from_slice(&rect.height.to_le_bytes());
+        frame.extend_from_slice(&rect.stride.to_le_bytes());
+        let payload_len = u32::try_from(rect.payload.len())
+            .map_err(|_| "VNC batch frame rect payload exceeds the wire limit".to_string())?;
+        let payload_len = if rect.compressed {
+            payload_len | BATCH_COMPRESSED_FLAG
+        } else {
+            payload_len
+        };
+        frame.extend_from_slice(&payload_len.to_le_bytes());
+        frame.extend_from_slice(rect.payload);
+    }
+    Ok(frame)
+}
+
 /// Server-side copy of the desktop, used to (a) composite incoming rects and
 /// (b) repaint reconnecting viewers with one full-frame patch.
 pub(crate) struct VncFramebuffer {
@@ -102,6 +259,14 @@ pub(crate) struct VncFramebuffer {
 impl VncFramebuffer {
     pub(crate) fn matches_size(&self, width: u16, height: u16) -> bool {
         self.width == width && self.height == height
+    }
+
+    pub(crate) fn size(&self) -> (u16, u16) {
+        (self.width, self.height)
+    }
+
+    pub(crate) fn rgba(&self) -> &[u8] {
+        &self.rgba
     }
 
     pub(crate) fn new(width: u16, height: u16) -> Result<Self, String> {

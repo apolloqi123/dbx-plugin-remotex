@@ -206,13 +206,16 @@ export function nextRunnable<T extends TransferQueueItem>(queue: readonly T[], r
  */
 export async function runTransfers<T>(items: readonly T[], limit: number, options: RunTransfersOptions<T>): Promise<void> {
   const directionOf = options.direction ?? (() => "upload" as TransferDirection);
-  const tracked: TransferQueueItem[] = items.map((item, index) => ({
+  // The original item travels with its queue row: routing by id through a Map
+  // silently collapses duplicate ids onto the last item, leaving the other
+  // selected files unuploaded (and the last one sent N times).
+  const tracked = items.map((item, index) => ({
     id: options.id(item) || `transfer-${index}`,
+    item,
     direction: directionOf(item),
-    status: "queued",
+    status: "queued" as TransferQueueStatus,
   }));
   if (!tracked.length) return;
-  const originals = new Map(tracked.map((item, index) => [item.id, items[index]]));
   let failed = false;
   // 增量调度账本：批次内状态单向（queued → running → done/cancelled），占槽
   // 计数与每方向取件指针随迁移同步维护，取件摊还 O(1)——旧实现每次派发都
@@ -223,7 +226,7 @@ export async function runTransfers<T>(items: readonly T[], limit: number, option
   const activeByDirection: Record<TransferDirection, number> = { upload: 0, download: 0 };
   const cursorByDirection: Record<TransferDirection, number> = { upload: 0, download: 0 };
 
-  const firstQueued = (direction: TransferDirection): { item: TransferQueueItem; index: number } | null => {
+  const firstQueued = (direction: TransferDirection): { item: (typeof tracked)[number]; index: number } | null => {
     for (let index = cursorByDirection[direction]; index < tracked.length; index += 1) {
       const item = tracked[index];
       if (item.direction !== direction) continue;
@@ -234,7 +237,7 @@ export async function runTransfers<T>(items: readonly T[], limit: number, option
     return null;
   };
 
-  const pickNext = (): TransferQueueItem | null => {
+  const pickNext = (): (typeof tracked)[number] | null => {
     if (activeTotal >= Math.max(1, Math.floor(limit))) return null;
     const upload = firstQueued("upload");
     const download = firstQueued("download");
@@ -257,7 +260,7 @@ export async function runTransfers<T>(items: readonly T[], limit: number, option
       activeTotal += 1;
       activeByDirection[next.direction] += 1;
       try {
-        await options.run(originals.get(next.id)!);
+        await options.run(next.item);
         next.status = "done";
       } catch (cause) {
         next.status = "cancelled";

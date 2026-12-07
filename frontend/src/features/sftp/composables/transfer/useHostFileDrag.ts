@@ -65,7 +65,6 @@ async function handleHostFileDrop(files: HostFileDropFile[], targetDir?: string)
   // 带相对路径的条目（宿主遍历目录后的增量契约）走文件夹管线，其余照旧。
   const folderFiles = files.filter((file) => typeof file.relativePath === "string" && file.relativePath);
   const plainFiles = files.filter((file) => !file.relativePath);
-  let plainUploaded = 0;
   try {
     if (plan.kind === "terminal") {
       const choice = await askDropUploadTarget(files);
@@ -75,14 +74,15 @@ async function handleHostFileDrop(files: HostFileDropFile[], targetDir?: string)
       const targetDir = choice === "cwd" ? dropCwdTargetWire.value : wireDropDir(choice.dir);
       // 拖拽入口强制询问同名冲突（覆盖/重命名），不受用户默认 rename 策略影响。
       if (folderFiles.length) await uploadHostFolderEntries(folderFiles, targetDir, { forceAskDuplicates: true });
-      if (plainFiles.length) plainUploaded = await uploadHandleFiles(plainFiles, targetDir, { forceAskDuplicates: true });
+      // 结果提示（含部分失败计数）由 uploadHandleFiles 统一给出。
+      if (plainFiles.length) await uploadHandleFiles(plainFiles, targetDir, { forceAskDuplicates: true });
     } else {
       // 宿主整包接管 drop 时，父级把树行悬停的目录作为落点传进来；缺省仍是
       // 当前 SFTP 目录。
       if (folderFiles.length) await uploadHostFolderEntries(folderFiles, targetDir, { forceAskDuplicates: true });
-      if (plainFiles.length) plainUploaded = await uploadHandleFiles(plainFiles, targetDir, { forceAskDuplicates: true });
+      // 结果提示（含部分失败计数）由 uploadHandleFiles 统一给出。
+      if (plainFiles.length) await uploadHandleFiles(plainFiles, targetDir, { forceAskDuplicates: true });
     }
-    if (plainUploaded) showNotice(t("uploaded", { count: plainUploaded }));
   } catch (cause) {
     if (isHostBridgeReadFailure(cause)) fallbackToNativeUploadPicker();
     else showError(cause);

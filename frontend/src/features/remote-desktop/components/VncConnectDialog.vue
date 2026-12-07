@@ -8,17 +8,23 @@ import PasswordField from "../../../shared/components/PasswordField.vue";
 import { workbenchMessage } from "../../../shared/lib/i18n";
 import { loadLastConnectParams, persistLastConnectParams } from "../../connections/lib/connectLastParams";
 import { Dialog, DialogContent, DialogTitle } from "../../../shared/ui/dialog/index";
+import type { VncScaleMode } from "../lib/vncFrame";
 
 export interface VncConnectOptions {
   host: string;
   port: number;
+  username?: string;
   password?: string;
-  scaleMode: "fit" | "stretch" | "actual";
+  scaleMode: VncScaleMode;
+  /** Dialog path carries explicit input; never merge lifecycle credentials. */
+  useStoredCredentials?: boolean;
 }
 
 interface Props {
   locale: string;
   open: boolean;
+  /** Connection record hints (host/account) used when the form is still empty. */
+  seed?: { host?: string; port?: number; username?: string };
 }
 const props = defineProps<Props>();
 const emit = defineEmits<{ "update:open": [boolean]; connect: [VncConnectOptions] }>();
@@ -29,6 +35,7 @@ const t = (key: string, values: Record<string, string | number> = {}) =>
 const form = reactive({
   host: "",
   port: "5900",
+  username: "",
   password: "",
   scaleMode: "fit" as VncConnectOptions["scaleMode"],
 });
@@ -42,6 +49,7 @@ function persistLastVncForm() {
   persistLastConnectParams(VNC_LAST_KEY, {
     host: form.host,
     port: form.port,
+    username: form.username,
     scaleMode: form.scaleMode,
   });
 }
@@ -54,7 +62,35 @@ watch(
     if (open) {
       hostError.value = false;
       passwordError.value = false;
+      // The direct-start path may only know the connection record (host and
+      // macOS account); prefill them so the user only types the password.
+      // Scope the remembered username to the host: never carry it across Macs.
+      if (props.seed?.host) {
+        if (form.host !== props.seed.host) {
+          form.host = props.seed.host;
+          form.username = props.seed.username ?? "";
+          form.password = "";
+        } else if (!form.username && props.seed.username) {
+          form.username = props.seed.username;
+        }
+        // Port comes from the connection record even when the host matches;
+        // otherwise a remembered 5901/other port can target another service.
+        if (props.seed.port && props.seed.port > 0) form.port = String(props.seed.port);
+      }
+    } else {
+      form.password = "";
+      passwordError.value = false;
     }
+  },
+);
+
+// Editing the host invalidates both the previous account and its password.
+watch(
+  () => form.host,
+  (host, previous) => {
+    if (!previous || host === previous) return;
+    form.username = props.seed?.host === host ? (props.seed.username ?? "") : "";
+    form.password = "";
   },
 );
 
@@ -64,8 +100,9 @@ function submit() {
     hostError.value = true;
     return;
   }
-  // classic VNC-Auth 密码按字节计最多 8；超限在表单层即拒（sidecar 同校验）。
-  if (form.password.length > 8) {
+  // classic VNC-Auth 密码按字节计最多 8；填写 macOS 账号时走 Apple ARD，
+  // 使用正常长度的账号密码，不再受 8 字节限制。
+  if (!form.username.trim() && new TextEncoder().encode(form.password).length > 8) {
     passwordError.value = true;
     return;
   }
@@ -76,7 +113,9 @@ function submit() {
     host,
     port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : 5900,
     scaleMode: form.scaleMode,
+    ...(form.username.trim() ? { username: form.username.trim() } : {}),
     ...(form.password ? { password: form.password } : {}),
+    useStoredCredentials: false,
   });
   form.password = "";
 }
@@ -100,6 +139,10 @@ function submit() {
           <input v-model="form.port" class="mono" inputmode="numeric" spellcheck="false" @keydown.enter="submit" />
         </label>
         <label class="settings-field">
+          <span>{{ t("vnc.username") }}</span>
+          <input v-model="form.username" class="mono" :placeholder="t('vnc.usernameHint')" spellcheck="false" autocomplete="username" @keydown.enter="submit" />
+        </label>
+        <label class="settings-field">
           <span>{{ t("vnc.password") }}</span>
           <PasswordField v-model="form.password" :placeholder="t('vnc.passwordHint')" :aria-invalid="passwordError" @keydown.enter="submit" @input="passwordError = false" :t="t" />
         </label>
@@ -107,12 +150,14 @@ function submit() {
           <span>{{ t("vnc.scaleMode") }}</span>
           <select v-model="form.scaleMode">
             <option value="fit">{{ t("vnc.scaleMode.fit") }}</option>
+            <option value="cover">{{ t("vnc.scaleMode.cover") }}</option>
             <option value="stretch">{{ t("vnc.scaleMode.stretch") }}</option>
             <option value="actual">{{ t("vnc.scaleMode.actual") }}</option>
           </select>
         </label>
       </div>
       <p v-if="passwordError" class="muted vnc-password-error">{{ t("vnc.passwordError") }}</p>
+      <p class="muted vnc-password-hint">{{ t("vnc.rememberHint") }}</p>
       <footer>
         <button @click="emit('update:open', false)">{{ t("cancel") }}</button>
         <button class="primary-button" @click="submit">{{ t("vnc.connect") }}</button>

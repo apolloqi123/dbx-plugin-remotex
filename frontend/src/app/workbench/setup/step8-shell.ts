@@ -8,6 +8,7 @@ import { useConnectionInfo } from "../../../features/connections/composables/use
 import { useDockMetrics } from "../../../features/metrics/composables/useDockMetrics";
 import { useMetricsPanel } from "../../../features/metrics/composables/useMetricsPanel";
 import { usePluginEvents } from "../composables/usePluginEvents";
+import { useRemoteDesktopPanelCleanup } from "../composables/useRemoteDesktopPanelCleanup";
 import { useRemoteFileTransfer } from "../../../features/remote-desktop/composables/useRemoteFileTransfer";
 import { useVncRemoteClipboard } from "../../../features/remote-desktop/composables/useVncRemoteClipboard";
 import { useRecording } from "../../../features/recording/composables/useRecording";
@@ -32,7 +33,7 @@ export function installWorkbenchShell(deps: Deps) {
   confirmRiskyPaste, connectLog, connected, connection, connectionId, connectionReadOnly, currentPath, customEditorOpen,
   deleteTarget, diskUsage, dockerPaneOpen, downloadConflictPrompt, downloadPrompt, dropUploadPrompt,
   editorPaneContainsFocus, fileMenu, folderPickerTarget, forwardsMenuOpen, handleWatchModified, hasEditorTabs, hostKeyPrompt,
-  hostTerminalFontFamily, importPanelOpen, isLocalMode, loadDirectory, loadDownloadDir, loadDownloadUseDefaultDir,
+  hostTerminalFontFamily, importPanelOpen, isLocalMode, isRdpConnection, isVncConnection, loadDirectory, loadDownloadDir, loadDownloadUseDefaultDir,
   localOpenConfirmOpen, localSession, localShellRestored, localShellSurfaceOpen, locale, markLocalExited,
   markSerialClosed, markTelnetClosed, markVncClosed, newFileDialog, openLocalShellPrefs, openTransferTarget,
   operationDialog, otpPanelOpen, panelPaletteOpen, panelSurface, pasteConfirm, bookmarksOpen,
@@ -47,7 +48,7 @@ export function installWorkbenchShell(deps: Deps) {
   telnetDialogOpen, telnetError, telnetSession, telnetState, terminalAppearance, terminalDiag,
   terminalFontOverride, terminalInputQueue, terminalMenuOpen, terminalState, terminalTheme, transferHistoryClearOpen,
   transferHistoryMenu, transferPanelOpen, updateTransfer, uploadAckWaiters, uploadDuplicatePrompt, vncDialogOpen,
-  vncError, receiveVncClipboard, vncSession, vncState, vncSurface, watchModifiedQueue,
+  vncError, receiveVncClipboard, vncSession, vncState, vncSurface, handleVncResizeResult, watchModifiedQueue,
   pasteVncClipboard, workbenchId,
   } = deps;
 
@@ -158,6 +159,19 @@ export function installWorkbenchShell(deps: Deps) {
     confirmRiskyPaste,
     terminalInputQueue,
     closeOtherPopovers: closeToolbarPopovers,
+  });
+
+  // RDP/VNC 同属纯画布会话：不渲染 SFTP/指标右栏、SSH 批量发送栏与容器分屏。
+  // 恢复态或同 tab 之前是 SSH 时，持久化的 sftpPaneOpen/dockerPaneOpen 会
+  // 留下空白分栏；协议命中/会话激活或恢复重新打开时一并收起。
+  const isRemoteDesktopConnection = computed(() => isRdpConnection.value || isVncConnection.value);
+  useRemoteDesktopPanelCleanup({
+    isRemoteDesktopConnection,
+    sftpPaneOpen,
+    batchBarOpen,
+    dockerPaneOpen,
+    closeRightPanel,
+    closeDockerPane,
   });
 
   // 连接建立后刷新 AI 模式；断开时收起模式弹出层。
@@ -284,7 +298,7 @@ export function installWorkbenchShell(deps: Deps) {
     scheduleSessionReconnect: scheduleReconnect, reconnectPending,
     localSession, markLocalExited,
     telnetSession, telnetState, telnetError, markTelnetClosed,
-    vncSession, vncState, vncError, vncSurface, markVncClosed, onVncClipboard: receiveVncClipboard,
+    vncSession, vncState, vncError, vncSurface, markVncClosed, onVncClipboard: receiveVncClipboard, onVncResizeResult: handleVncResizeResult,
     serialSession, markSerialClosed, serialUpload,
     rdpSession, rdpState, rdpSurface, rdpClipboardChunks, onRdpClipboard: receiveRdpClipboard, onRdpClipboardFiles: receiveRdpClipboardFiles, onRdpClipboardStatus: receiveRdpClipboardStatus,
     agentPromptQueue, agentRunning, recordingActive, startRecordingClock,

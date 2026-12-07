@@ -91,6 +91,94 @@ fn patch_frame_golden_vector_matches_frontend() {
 }
 
 #[test]
+fn batch_frame_encodes_multiple_rects_with_one_sequence() {
+    let first = vec![1u8; 4 * 2 * 2]; // 2x2 rect, stride 8
+    let second = vec![2u8; 4 * 1 * 3]; // 1x3 rect, stride 4
+    let frame = encode_frame_batch(
+        9,
+        8,
+        8,
+        &[
+            BatchRect {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 2,
+                stride: 8,
+                payload: &first,
+                compressed: false,
+            },
+            BatchRect {
+                x: 5,
+                y: 0,
+                width: 1,
+                height: 3,
+                stride: 4,
+                payload: &second,
+                compressed: false,
+            },
+        ],
+    )
+    .expect("batch should encode");
+    let (sequence, dw, dh, _x, _y, _w, _h, _stride, format, rect_count) =
+        decode_patch_header(&frame);
+    assert_eq!(sequence, 9);
+    assert_eq!((dw, dh), (8, 8));
+    assert_eq!(format, PIXEL_FORMAT_BATCH);
+    assert_eq!(rect_count, 2);
+    let mut offset = FRAME_HEADER_BYTES;
+    let mut decoded = Vec::new();
+    for _ in 0..rect_count {
+        let le32 = |at: usize| u32::from_le_bytes(frame[at..at + 4].try_into().unwrap());
+        let rect = (
+            le32(offset),
+            le32(offset + 4),
+            le32(offset + 8),
+            le32(offset + 12),
+        );
+        let stride = le32(offset + 16);
+        let len = le32(offset + 20) as usize;
+        offset += BATCH_RECT_HEADER_BYTES;
+        decoded.push((rect, stride, frame[offset..offset + len].to_vec()));
+        offset += len;
+    }
+    assert_eq!(decoded[0].0, (1, 1, 2, 2));
+    assert_eq!(decoded[0].1, 8);
+    assert_eq!(decoded[0].2, first);
+    assert_eq!(decoded[1].0, (5, 0, 1, 3));
+    assert_eq!(decoded[1].1, 4);
+    assert_eq!(decoded[1].2, second);
+    assert_eq!(offset, frame.len());
+}
+
+#[test]
+fn batch_frame_rejects_empty_and_out_of_bounds() {
+    let payload = [0u8; 8];
+    assert!(encode_frame_batch(1, 4, 4, &[]).is_err());
+    let rect = BatchRect {
+        x: 3,
+        y: 0,
+        width: 2,
+        height: 2,
+        stride: 8,
+        payload: &payload,
+        compressed: false,
+    };
+    assert!(encode_frame_batch(1, 4, 4, &[rect]).is_err());
+    // Compressed rects skip the payload-length check but not the geometry one.
+    let compressed = BatchRect {
+        x: 3,
+        y: 0,
+        width: 2,
+        height: 2,
+        stride: 4,
+        payload: &payload,
+        compressed: true,
+    };
+    assert!(encode_frame_batch(1, 4, 4, &[compressed]).is_err());
+}
+
+#[test]
 fn patch_encoding_rejects_bad_geometry() {
     let payload = [0u8; 4];
     let base = |x: u32, y: u32, width: u32, height: u32, stride: u32| FramePatch {
@@ -210,6 +298,28 @@ fn password_validation_enforces_eight_bytes() {
 }
 
 #[test]
+fn ard_credentials_allow_normal_length_secrets() {
+    assert!(validate_credentials(Some("111"), Some("1111")).is_ok());
+    assert!(validate_credentials(Some("111"), Some("a-longer-macos-password")).is_ok());
+    assert!(validate_credentials(Some("  "), Some("123456789")).is_err());
+    assert!(validate_credentials(None, Some("123456789")).is_err());
+    assert!(validate_credentials(Some("111"), Some(&"x".repeat(63))).is_ok());
+    assert!(validate_credentials(Some("111"), Some(&"x".repeat(64))).is_err());
+    assert!(validate_credentials(Some(&"u".repeat(64)), Some("1111")).is_err());
+}
+
+#[test]
+fn classic_auth_secret_rejects_truncation() {
+    assert_eq!(
+        classic_auth_secret("12345678").expect("8 bytes"),
+        "12345678"
+    );
+    let error = classic_auth_secret("123456789").unwrap_err();
+    assert!(error.contains("exceeds 8 bytes"), "{error}");
+    assert!(classic_auth_secret("").is_err());
+}
+
+#[test]
 fn vnc_auth_key_bit_reverses_the_first_eight_bytes() {
     // RFC 6143 7.2.2：每个字节位反转，空位补 0。独立参照 u8::reverse_bits。
     let key = vnc_auth_key("password");
@@ -284,10 +394,12 @@ fn clipboard_guard_is_utf8_and_byte_bounded() {
 #[test]
 fn scale_mode_accepts_wire_names_only() {
     assert_eq!(ScaleMode::parse("fit"), Some(ScaleMode::Fit));
+    assert_eq!(ScaleMode::parse("cover"), Some(ScaleMode::Cover));
     assert_eq!(ScaleMode::parse("stretch"), Some(ScaleMode::Stretch));
     assert_eq!(ScaleMode::parse("actual"), Some(ScaleMode::Actual));
     assert_eq!(ScaleMode::parse("auto"), None);
     assert_eq!(ScaleMode::default(), ScaleMode::Fit);
+    assert_eq!(ScaleMode::Cover.as_str(), "cover");
     assert_eq!(ScaleMode::Stretch.as_str(), "stretch");
 }
 
@@ -499,10 +611,14 @@ fn test_session_entry() -> VncSessionEntry {
         runtime_host: "10.255.255.1".to_string(),
         runtime_port: 5900,
         password: None,
+        username: None,
+        batch_frames: std::sync::atomic::AtomicBool::new(false),
+        credential_dir: None,
         scale_mode: ScaleMode::Fit,
         reconnect_attempts: DEFAULT_RECONNECT_ATTEMPTS,
         created_at_secs: 0,
         generation: AtomicU64::new(7),
+        connected_generation: AtomicU64::new(0),
         frame_sequence: AtomicU64::new(0),
         close_requested: AtomicBool::new(false),
         command_sender: tokio::sync::Mutex::new(None),
@@ -519,6 +635,46 @@ fn resize_size_gate_matches_the_framebuffer_contract() {
     assert!(validate_resize_size(640, 199).is_err());
     assert!(validate_resize_size(MAX_FRAMEBUFFER_WIDTH + 1, 480).is_err());
     assert!(validate_resize_size(640, MAX_FRAMEBUFFER_HEIGHT + 1).is_err());
+}
+
+#[test]
+fn resize_failures_report_server_capability() {
+    assert_eq!(
+        resize_failure_capability(&VncResizeError::Unsupported),
+        (Some(false), "unsupported")
+    );
+    assert_eq!(
+        resize_failure_capability(&VncResizeError::UnsupportedLayout),
+        (Some(true), "unsupported-layout")
+    );
+    assert_eq!(
+        resize_failure_capability(&VncResizeError::Denied(vnc::DesktopStatus::Prohibited)),
+        (Some(true), "denied")
+    );
+    assert_eq!(
+        resize_failure_capability(&VncResizeError::InvalidDimensions),
+        (Some(true), "invalid-dimensions")
+    );
+    assert_eq!(
+        resize_failure_capability(&VncResizeError::Busy),
+        (None, "busy")
+    );
+    assert_eq!(
+        resize_failure_capability(&VncResizeError::DispatchTimeout),
+        (None, "dispatch-timeout")
+    );
+    assert_eq!(
+        resize_failure_capability(&VncResizeError::Timeout),
+        (None, "timeout")
+    );
+    assert_eq!(
+        resize_failure_capability(&VncResizeError::Uncertain),
+        (None, "uncertain")
+    );
+    assert_eq!(
+        resize_failure_capability(&VncResizeError::Disconnected),
+        (None, "disconnected")
+    );
 }
 
 #[test]
@@ -547,12 +703,20 @@ async fn resize_queues_set_desktop_size_without_restarting_the_generation() {
         .insert(session_id.clone(), entry.clone());
 
     let response = runtime
-        .resize(&session_id, 1600, 900)
+        .resize(&session_id, 1600, 900, Some(42))
         .await
         .expect("resize");
     assert_eq!(response["live"], true);
+    assert_eq!(response["requestId"], 42);
     match receiver.recv().await.expect("resize command") {
-        VncCommand::Resize { width, height } => assert_eq!((width, height), (1600, 900)),
+        VncCommand::Resize {
+            width,
+            height,
+            request_id,
+        } => {
+            assert_eq!((width, height), (1600, 900));
+            assert_eq!(request_id, Some(42));
+        }
         _ => panic!("expected a live resize command"),
     }
     // No generation restart: the same engine applies SetDesktopSize.
@@ -571,8 +735,47 @@ async fn resize_without_an_engine_reports_not_live() {
         .insert(session_id.clone(), entry);
 
     let response = runtime
-        .resize(&session_id, 1440, 900)
+        .resize(&session_id, 1440, 900, None)
         .await
         .expect("deferred resize");
     assert_eq!(response["live"], false);
+}
+
+#[test]
+fn compressed_batch_rect_sets_flag_and_inflates_back_to_rgba() {
+    use std::io::Read;
+    let raw = vec![0u8; 32 * 8]; // 8x8 RGBA, stride 32
+    let compressed = zlib_compress(&raw).expect("solid tile should compress");
+    let frame = encode_frame_batch(
+        12,
+        8,
+        8,
+        &[BatchRect {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 8,
+            stride: 32,
+            payload: &compressed,
+            compressed: true,
+        }],
+    )
+    .expect("compressed batch should encode");
+    let (sequence, width, height, _x, _y, _w, _h, _stride, format, rects) =
+        decode_patch_header(&frame);
+    assert_eq!(
+        (sequence, width, height, format, rects),
+        (12, 8, 8, PIXEL_FORMAT_BATCH, 1)
+    );
+    let le32 = |offset: usize| u32::from_le_bytes(frame[offset..offset + 4].try_into().unwrap());
+    let marked = le32(FRAME_HEADER_BYTES + 20);
+    assert_ne!(marked & BATCH_COMPRESSED_FLAG, 0, "compressed flag missing");
+    let len = (marked & !BATCH_COMPRESSED_FLAG) as usize;
+    assert_eq!(len, compressed.len());
+    let start = FRAME_HEADER_BYTES + BATCH_RECT_HEADER_BYTES;
+    let mut decoded = Vec::new();
+    flate2::read::ZlibDecoder::new(&frame[start..start + len])
+        .read_to_end(&mut decoded)
+        .expect("payload should inflate");
+    assert_eq!(decoded, raw);
 }

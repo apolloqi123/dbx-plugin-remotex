@@ -35,6 +35,19 @@ function setup() {
 }
 
 describe("createFileBatchCard (#165)", () => {
+  it("records the orchestrator's failed count on the current batch only", () => {
+    const { box, card } = setup();
+    const batchId = card.begin([{ size: 1 }, { size: 2 }]);
+    card.markFailed(batchId, 2);
+    expect(box.value?.failed).toBe(2);
+    // 旧批次的迟到记账不得改动新批次。
+    const next = card.begin([{ size: 1 }, { size: 2 }]);
+    card.markFailed(batchId, 1);
+    expect(box.value?.failed).toBeUndefined();
+    card.markFailed(next, 0);
+    expect(box.value?.failed).toBeUndefined();
+  });
+
   it("creates a card for multi-file batches and skips it for single files", () => {
     const { box, card } = setup();
     const batchId = card.begin([{ size: 100 }, { size: 200 }]);

@@ -128,6 +128,7 @@ export function useRdpSession(options: {
         clipboard: options.clipboard,
         ...(options.password ? { password: options.password } : {}),
         ...(options.domain ? { domain: options.domain } : {}),
+        compressFrames: true,
       });
       if (isDisposed()) {
         void rpc("rdp/close", { sessionId: info.sessionId }).catch(() => undefined);

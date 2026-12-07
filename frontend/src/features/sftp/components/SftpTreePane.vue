@@ -299,6 +299,7 @@ function onRowKeydown(node: SftpFileTreeNode, event: KeyboardEvent) {
         :rename-value="renameValue"
         :rename-submitting="renameSubmitting"
         :t="t"
+        :locale="locale"
         @select="onRowSelect"
         @toggle="onRowToggle"
         @open="onRowOpen"

@@ -1,7 +1,7 @@
 //! Local → remote upload task.
 
 use super::plan::{
-    join_remote, plan_source, read_filled_sync, remote_names, unique_name, ENCODING,
+    join_remote, plan_source, read_filled_sync, remote_names, unique_name, FileItem, ENCODING,
 };
 use super::{emit_progress, FinishedTask};
 use crate::core::model::TRANSFER_CHUNK_SIZE;
@@ -26,8 +26,18 @@ pub(super) async fn upload_inner(
     session_id: &str,
 ) -> Result<FinishedTask, String> {
     let mut plans = Vec::with_capacity(sources.len());
+    let mut failed = 0usize;
+    let mut first_error: Option<String> = None;
+    // Plan every source independently: a symlink/special/unreadable pick must
+    // not stop the other selected files and folders from transferring.
     for source in sources {
-        plans.push(plan_source(source)?);
+        match plan_source(source) {
+            Ok(plan) => plans.push(plan),
+            Err(error) => {
+                failed += 1;
+                first_error.get_or_insert(error);
+            }
+        }
     }
     let files_total = plans.iter().map(|plan| plan.files.len()).sum();
     let bytes_total = plans.iter().map(|plan| plan.total).sum();
@@ -50,15 +60,26 @@ pub(super) async fn upload_inner(
         false,
     );
     for plan in plans {
+        if cancel.load(Ordering::Acquire) {
+            return Err("canceled".to_string());
+        }
         let root = if plan.directory {
             let directory_name = unique_name(&mut existing, &plan.name);
             let root = join_remote(remote_dir, &directory_name);
-            ssh.sftp_create_directory(session_id, &root, ENCODING)
-                .await?;
+            if let Err(error) = ssh.sftp_create_directory(session_id, &root, ENCODING).await {
+                // Nothing under this source can land; charge its files once and
+                // keep the remaining selection moving.
+                failed += plan.files.len().max(1);
+                first_error.get_or_insert(error);
+                continue;
+            }
             for relative in &plan.dirs {
                 let path = join_remote(&root, relative);
-                ssh.sftp_create_directory(session_id, &path, ENCODING)
-                    .await?;
+                if let Err(error) = ssh.sftp_create_directory(session_id, &path, ENCODING).await {
+                    // Files that need this directory fail individually below;
+                    // remember why so the summary can show a reason.
+                    first_error.get_or_insert(error);
+                }
             }
             root
         } else {
@@ -92,96 +113,54 @@ pub(super) async fn upload_inner(
                 None,
                 false,
             );
-            let started = ssh
-                .start_upload(
-                    session_id.to_string(),
-                    target,
-                    file.size,
-                    None,
-                    ENCODING,
-                    false,
-                    emitter,
-                )
-                .await?;
-            let upload_task = started
-                .get("taskId")
-                .and_then(Value::as_str)
-                .ok_or("Upload start did not return a task id")?
-                .to_string();
-            let mut handle = fs::File::open(&file.path)
-                .map_err(|error| format!("Unable to open '{}': {error}", file.path.display()))?;
-            let mut buffer = vec![0u8; TRANSFER_CHUNK_SIZE];
-            let mut offset = 0u64;
-            loop {
-                if cancel.load(Ordering::Acquire) {
-                    let _ = ssh
-                        .cancel_transfer(&upload_task, Some("canceled"), emitter)
-                        .await;
-                    return Err("canceled".to_string());
-                }
-                let read = match read_filled_sync(&mut handle, &mut buffer) {
-                    Ok(read) => read,
-                    Err(error) => {
-                        let _ = ssh
-                            .cancel_transfer(&upload_task, Some("error"), emitter)
-                            .await;
-                        return Err(error);
-                    }
-                };
-                if read == 0 {
-                    break;
-                }
-                let mut payload = Vec::with_capacity(8 + read);
-                payload.extend_from_slice(&offset.to_be_bytes());
-                payload.extend_from_slice(&buffer[..read]);
-                if let Err(error) = ssh.append_upload(&upload_task, &payload, emitter) {
-                    let _ = ssh
-                        .cancel_transfer(&upload_task, Some("error"), emitter)
-                        .await;
-                    return Err(error);
-                }
-                offset = offset.saturating_add(read as u64);
-            }
-            if let Err(error) = ssh.finish_upload(&upload_task, ENCODING, emitter).await {
-                let _ = ssh
-                    .cancel_transfer(&upload_task, Some("error"), emitter)
-                    .await;
-                return Err(error);
-            }
-            // `finish_upload` only hands the spool to a background push; wait
-            // for that push before counting the file so the aggregate result
-            // (and the transfer-depth budget) reflects reality.
-            wait_for_upload(
+            match upload_file(
                 &ssh,
-                &upload_task,
-                cancel,
                 emitter,
                 task_id,
                 session_id,
-                &file.relative,
+                &target,
+                file,
+                cancel,
                 files_done,
                 files_total,
                 bytes_done,
-                file.size,
                 bytes_total,
             )
-            .await?;
-            bytes_done = bytes_done.saturating_add(file.size);
-            files_done += 1;
-            emit_progress(
-                emitter,
-                task_id,
-                session_id,
-                "upload",
-                "running",
-                Some(&file.relative),
-                files_done,
-                files_total,
-                bytes_done,
-                bytes_total,
-                None,
-                false,
-            );
+            .await
+            {
+                Ok(()) => {
+                    bytes_done = bytes_done.saturating_add(file.size);
+                    files_done += 1;
+                    emit_progress(
+                        emitter,
+                        task_id,
+                        session_id,
+                        "upload",
+                        "running",
+                        Some(&file.relative),
+                        files_done,
+                        files_total,
+                        bytes_done,
+                        bytes_total,
+                        None,
+                        false,
+                    );
+                }
+                // User cancel keeps its abort semantics; a per-file failure is
+                // counted and the next selected file still uploads.
+                Err(error) if error == "canceled" => return Err(error),
+                Err(error) => {
+                    failed += 1;
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+    }
+    // Nothing landed: surface the first reason as the task failure instead of
+    // reporting a "successful" empty transfer.
+    if files_done == 0 {
+        if let Some(error) = first_error {
+            return Err(error);
         }
     }
     Ok(FinishedTask {
@@ -190,9 +169,102 @@ pub(super) async fn upload_inner(
         bytes_done,
         bytes_total,
         skipped: Some(skipped),
-        failed: 0,
+        failed,
         local_paths: Vec::new(),
     })
+}
+
+/// One planned file: start the spool task, stream every chunk, finish, then
+/// wait for the background remote push. `Err("canceled")` is reserved for a
+/// user cancel; everything else is a per-file failure the caller counts.
+#[allow(clippy::too_many_arguments)]
+async fn upload_file(
+    ssh: &Arc<SshRuntime>,
+    emitter: &PluginEmitter,
+    aggregate_task: &str,
+    session_id: &str,
+    target: &str,
+    file: &FileItem,
+    cancel: &AtomicBool,
+    files_done: usize,
+    files_total: usize,
+    bytes_done: u64,
+    bytes_total: u64,
+) -> Result<(), String> {
+    let started = ssh
+        .start_upload(
+            session_id.to_string(),
+            target.to_string(),
+            file.size,
+            None,
+            ENCODING,
+            false,
+            emitter,
+        )
+        .await?;
+    let upload_task = started
+        .get("taskId")
+        .and_then(Value::as_str)
+        .ok_or("Upload start did not return a task id")?
+        .to_string();
+    let pushed = push_file_chunks(ssh, emitter, &upload_task, file, cancel).await;
+    if let Err(error) = pushed {
+        let reason = if error == "canceled" {
+            "canceled"
+        } else {
+            "error"
+        };
+        let _ = ssh
+            .cancel_transfer(&upload_task, Some(reason), emitter)
+            .await;
+        return Err(error);
+    }
+    wait_for_upload(
+        ssh,
+        &upload_task,
+        cancel,
+        emitter,
+        aggregate_task,
+        session_id,
+        &file.relative,
+        files_done,
+        files_total,
+        bytes_done,
+        file.size,
+        bytes_total,
+    )
+    .await
+}
+
+/// Streams one local file into its spool task and hands it to the background
+/// push; per-chunk failures cancel that single task before returning.
+async fn push_file_chunks(
+    ssh: &Arc<SshRuntime>,
+    emitter: &PluginEmitter,
+    upload_task: &str,
+    file: &FileItem,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let mut handle = fs::File::open(&file.path)
+        .map_err(|error| format!("Unable to open '{}': {error}", file.path.display()))?;
+    let mut buffer = vec![0u8; TRANSFER_CHUNK_SIZE];
+    let mut offset = 0u64;
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err("canceled".to_string());
+        }
+        let read = read_filled_sync(&mut handle, &mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        let mut payload = Vec::with_capacity(8 + read);
+        payload.extend_from_slice(&offset.to_be_bytes());
+        payload.extend_from_slice(&buffer[..read]);
+        ssh.append_upload(upload_task, &payload, emitter)?;
+        offset = offset.saturating_add(read as u64);
+    }
+    ssh.finish_upload(upload_task, ENCODING, emitter).await?;
+    Ok(())
 }
 
 /// `finish_upload` hands the spool to a background push and returns at once

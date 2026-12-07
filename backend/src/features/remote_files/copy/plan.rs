@@ -141,8 +141,18 @@ pub(super) fn plan_source(root: &Path) -> Result<SourcePlan, String> {
                 root.display()
             ));
         }
-        let entries = fs::read_dir(&dir)
-            .map_err(|error| format!("Unable to list '{}': {error}", dir.display()))?;
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            // 根目录不可读 = 该 source 失败；嵌套目录不可读只跳过这一支，
+            // 否则一个无权限子目录会让整个文件夹的其余文件都不上传。
+            Err(error) if depth == 0 => {
+                return Err(format!("Unable to list '{}': {error}", dir.display()))
+            }
+            Err(_) => {
+                plan.skipped += 1;
+                continue;
+            }
+        };
         for entry in entries {
             let Ok(entry) = entry else {
                 plan.skipped += 1;
@@ -177,11 +187,11 @@ pub(super) fn plan_source(root: &Path) -> Result<SourcePlan, String> {
                 plan.dirs.push(relative.clone());
                 stack.push((path, relative, depth + 1));
             } else if link_metadata.is_file() {
+                // 目录内的超限文件只跳过自己（计入 skipped），不拖垮同目录
+                // 其他文件；顶层单文件仍走上面的 source 级 Err。
                 if link_metadata.len() > MAX_TRANSFER_SIZE {
-                    return Err(format!(
-                        "'{}' exceeds the per-file transfer limit",
-                        path.display()
-                    ));
+                    plan.skipped += 1;
+                    continue;
                 }
                 plan.total = plan.total.saturating_add(link_metadata.len());
                 plan.files.push(FileItem {
@@ -239,6 +249,45 @@ mod tests {
             .files
             .iter()
             .any(|file| file.relative == "sub/deep/a.bin"));
+    }
+
+    #[test]
+    fn plan_source_skips_oversized_nested_file_and_keeps_siblings() {
+        let root = tempfile::tempdir().expect("root");
+        fs::create_dir_all(root.path().join("sub")).unwrap();
+        let big = root.path().join("sub/big.bin");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(MAX_TRANSFER_SIZE + 1)
+            .unwrap();
+        fs::write(root.path().join("keep.txt"), b"ok").unwrap();
+        let plan = plan_source(root.path()).expect("plan should survive");
+        assert!(plan.files.iter().any(|file| file.relative == "keep.txt"));
+        assert!(!plan
+            .files
+            .iter()
+            .any(|file| file.relative.ends_with("big.bin")));
+        assert!(plan.skipped >= 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn plan_source_skips_unreadable_nested_dirs_and_keeps_siblings() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().expect("root");
+        fs::create_dir(root.path().join("locked")).unwrap();
+        fs::write(root.path().join("keep.txt"), b"ok").unwrap();
+        let locked = root.path().join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        // 以 root 跑测试时 chmod 不会挡住读取，跳过该断言（避免环境相关失败）。
+        if fs::read_dir(&locked).is_ok() {
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+            return;
+        }
+        let plan = plan_source(root.path()).expect("plan should survive");
+        assert!(plan.files.iter().any(|file| file.relative == "keep.txt"));
+        assert!(plan.skipped >= 1);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[cfg(unix)]

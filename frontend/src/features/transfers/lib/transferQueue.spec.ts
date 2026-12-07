@@ -160,6 +160,23 @@ describe("runTransfers (orchestration over the pure scheduler)", () => {
     expect(order).toEqual(["t0", "t1", "t2", "t3", "t4"]);
   });
 
+  it("runs every item even when two rows share an id", async () => {
+    // 宿主句柄/文件名撞 id 时不能把整批折叠到最后一个 item（旧实现经
+    // id→item Map 取件，重复 id 会让其余已选文件静默不上传）。
+    const items = [
+      { id: "same", name: "a.txt" },
+      { id: "same", name: "b.txt" },
+    ];
+    const ran: string[] = [];
+    await runTransfers(items, 1, {
+      id: (item) => item.id,
+      run: async (item) => {
+        ran.push(item.name);
+      },
+    });
+    expect(ran).toEqual(["a.txt", "b.txt"]);
+  });
+
   it("respects per-direction balancing with mixed queues", async () => {
     const started: string[] = [];
     const items = [

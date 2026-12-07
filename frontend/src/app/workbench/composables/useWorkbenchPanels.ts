@@ -18,6 +18,7 @@ export function useWorkbenchPanels(options: {
   dockerPaneOpen: Ref<boolean>;
   localUiMode: Ref<boolean>;
   isRdpConnection: Ref<boolean>;
+  isVncConnection: Ref<boolean>;
   connected: Ref<boolean>;
   metricsOpen: () => boolean;
   openMetrics: () => void;
@@ -28,9 +29,14 @@ export function useWorkbenchPanels(options: {
   resetDockerSplitRatio?: () => void;
 }) {
   const {
-    paneOrder, sftpPaneOpen, rightPanelView, dockerPaneOpen, localUiMode, isRdpConnection,
+    paneOrder, sftpPaneOpen, rightPanelView, dockerPaneOpen, localUiMode, isRdpConnection, isVncConnection,
     connected, metricsOpen, openMetrics, closeMetrics, persistState, scheduleFit, resetDockerSplitRatio,
   } = options;
+
+  /** RDP/VNC 都是纯画布会话，不渲染 SFTP/指标右栏，也不支持容器分屏。 */
+  function isRemoteDesktopConnection(): boolean {
+    return isRdpConnection.value || isVncConnection.value;
+  }
 
   function togglePaneOrder() {
     paneOrder.value = paneOrder.value === "terminal-left" ? "sftp-left" : "terminal-left";
@@ -40,8 +46,8 @@ export function useWorkbenchPanels(options: {
 
   function openRightPanel(view: RightPanelView) {
     // SFTP/指标仅在 SSH 工作台可用；容器分屏连本机 daemon 也能打开。
-    if (view === "sftp" && (localUiMode.value || isRdpConnection.value)) return;
-    if (view === "metrics" && (!connected.value || isRdpConnection.value)) return;
+    if (view === "sftp" && (localUiMode.value || isRemoteDesktopConnection())) return;
+    if (view === "metrics" && (!connected.value || isRemoteDesktopConnection())) return;
     if (view !== "metrics" && metricsOpen()) closeMetrics();
     rightPanelView.value = view;
     sftpPaneOpen.value = true;
@@ -69,7 +75,7 @@ export function useWorkbenchPanels(options: {
 
   /** 容器分屏开关：独立于右侧栏；每次打开回到默认比例（不落盘）。 */
   function toggleDockerPane() {
-    if (isRdpConnection.value) return;
+    if (isRemoteDesktopConnection()) return;
     dockerPaneOpen.value = !dockerPaneOpen.value;
     if (dockerPaneOpen.value) resetDockerSplitRatio?.();
     persistState();

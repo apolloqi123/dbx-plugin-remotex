@@ -87,6 +87,7 @@ impl RdpSessionRuntime {
             use_nla: security.use_nla,
             cert_policy: security.certificate_policy,
             clipboard_enabled,
+            compress_frames: AtomicBool::new(request.compress_frames.unwrap_or(false)),
             reconnect_attempts,
             created_at_secs: unix_now_secs(),
             generation: Arc::new(AtomicU64::new(0)),
@@ -126,6 +127,9 @@ impl RdpSessionRuntime {
                         *stored = Some(connection_id.to_string());
                     }
                 }
+                existing
+                    .compress_frames
+                    .store(request.compress_frames.unwrap_or(false), Ordering::Release);
                 crate::platform::diagnostics::log_rdp_debug(format!(
                     "rdp/start idempotent hit workbench={} -> reuse {existing_id}",
                     request.workbench_id
@@ -361,11 +365,24 @@ impl RdpSessionRuntime {
     /// Re-emits one composite full desktop after a webview remount. Incremental
     /// RDP patches cannot restore a renderer independently, so this never
     /// replays partial patches as if they were a complete scene.
-    pub async fn replay(&self, session_id: &str, emitter: &PluginEmitter) -> Result<Value, String> {
+    pub async fn replay(
+        &self,
+        session_id: &str,
+        compress_frames: bool,
+        emitter: &PluginEmitter,
+    ) -> Result<Value, String> {
         let entry = self.session(session_id).await?;
+        entry
+            .compress_frames
+            .store(compress_frames, Ordering::Release);
         let mut frame_state = entry.frame_state.lock().await;
         let Ok(frame) = frame_state.replay() else {
             return Ok(json!({ "frameCount": 0, "complete": false }));
+        };
+        let frame = if compress_frames {
+            compress_frame(frame)
+        } else {
+            frame
         };
         // Keep the state lock through publication. Realtime patch mutation and
         // replay now share one ordering boundary, so sequence N cannot be

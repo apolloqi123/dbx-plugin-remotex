@@ -247,7 +247,8 @@ export function useRemoteFileTransfer(options: RemoteFileTransferOptions) {
     const skipped = transferNumber(raw.skipped);
     const failed = transferNumber(raw.failed);
     if (progress.value) {
-      progress.value = { ...progress.value, status: "done", percent: 100 };
+      // 部分失败时不把进度条补满：保留真实百分比，避免“全绿”与失败提示矛盾。
+      progress.value = { ...progress.value, status: "done", percent: failed > 0 ? progress.value.percent : 100 };
     }
     if (direction === "download") {
       lastDownloaded.value = Array.isArray(raw.localPaths)
@@ -264,9 +265,11 @@ export function useRemoteFileTransfer(options: RemoteFileTransferOptions) {
       clearSelection(local);
       pendingLocalPaths.value = [];
       options.showNotice(
-        skipped > 0
-          ? options.t("remoteFiles.uploadedSkipped", { count: filesDone, skipped })
-          : options.t("remoteFiles.uploaded", { count: filesDone }),
+        failed > 0
+          ? options.t("remoteFiles.uploadedPartial", { count: filesDone, failed })
+          : skipped > 0
+            ? options.t("remoteFiles.uploadedSkipped", { count: filesDone, skipped })
+            : options.t("remoteFiles.uploaded", { count: filesDone }),
       );
       void loadRemote(remote.path);
     }

@@ -10,13 +10,21 @@ import { useTransferOperations } from "./useTransferOperations";
 
 const globalWindow = window as unknown as { dbxPlugin?: unknown };
 
-function buildOps(options: { transferTasks?: Record<string, TransferTask> } = {}) {
+function buildOps(options: {
+  transferTasks?: Record<string, TransferTask>;
+  resolveUploadDuplicateName?: (
+    name: string,
+    dir: string,
+    options?: { forceAskDuplicates?: boolean },
+  ) => Promise<{ proceed: boolean; name: string; prechecked?: boolean }>;
+} = {}) {
   const transferTasks = options.transferTasks ?? {};
   const ops = useTransferOperations({
     t: (key) => key,
     session: ref({ sessionId: "s1" }),
     currentPath: ref("/srv/app"),
-    resolveUploadDuplicateName: async () => ({ proceed: true, name: "unused" }),
+    resolveUploadDuplicateName:
+      options.resolveUploadDuplicateName ?? (async () => ({ proceed: true, name: "unused" })),
     joinRemote: (dir, name) => `${dir}/${name}`,
     writeU64: (bytes, offset, value) => {
       new DataView(bytes.buffer).setBigUint64(offset, BigInt(value));
@@ -62,6 +70,107 @@ describe("useTransferOperations upload display name", () => {
     // 暂存路径仍用消毒后的名字，任务卡展示用户选中的原文件名。
     expect(starts[0]).toMatchObject({ remotePath: "/tmp/dbx-sshx.1/sanitized.bin" });
     expect(transferTasks.t1?.fileName).toBe("report.log");
+  });
+});
+
+describe("useTransferOperations batch name reservation", () => {
+  it("reserves the remotely resolved name so two same-batch files cannot collide", async () => {
+    const starts: string[] = [];
+    // 远端已有 a.txt：两次解析都会得到 a (1).txt（对方尚未落地时也成立）。
+    const { ops } = buildOps({
+      resolveUploadDuplicateName: async (name) => ({
+        proceed: true,
+        name: name === "a.txt" ? "a (1).txt" : name,
+      }),
+    });
+    globalWindow.dbxPlugin = {
+      invoke: vi.fn(async (method: string, params?: unknown) => {
+        if (method === "sftp/upload/start") {
+          starts.push((params as { remotePath: string }).remotePath);
+          return { taskId: `t${starts.length}`, chunkSize: 1 };
+        }
+        return {};
+      }),
+      sendBinary: vi.fn(async () => undefined),
+    };
+
+    const reserved = new Set<string>();
+    const upload = (name: string) =>
+      ops.uploadSource(name, 0, async () => new Uint8Array(0), undefined, "/dir", { reserved });
+    await Promise.all([upload("a.txt"), upload("a.txt")]);
+
+    // 名字由 uploadSource 统一预留：第二个让位，不再写同一个远端路径。
+    expect(starts.sort()).toEqual(["/dir/a (1) (1).txt", "/dir/a (1).txt"]);
+  });
+});
+
+describe("useTransferOperations force-ask propagation", () => {
+  it("keeps forceAskDuplicates when re-resolving a batch-renamed name", async () => {
+    const calls: Array<{ name: string; options?: { forceAskDuplicates?: boolean } }> = [];
+    const { ops } = buildOps({
+      resolveUploadDuplicateName: async (name, _dir, options) => {
+        calls.push({ name, options });
+        return { proceed: true, name };
+      },
+    });
+    globalWindow.dbxPlugin = {
+      invoke: vi.fn(async (method: string) =>
+        method === "sftp/upload/start" ? { taskId: "t1", chunkSize: 1 } : {},
+      ),
+      sendBinary: vi.fn(async () => undefined),
+    };
+
+    const reserved = new Set(["a.txt"]);
+    await ops.uploadSource("a.txt", 0, async () => new Uint8Array(0), undefined, "/dir", {
+      duplicatePreCheckedAbsent: true,
+      reserved,
+      forceAskDuplicates: true,
+    });
+
+    // 原名已被同批占用 → 改名后仍按“强制询问”策略解析，不能被全局策略顶掉。
+    expect(calls).toEqual([{ name: "a (1).txt", options: { forceAskDuplicates: true } }]);
+  });
+
+  it("forwards batchToken to the first remote resolution", async () => {
+    const calls: Array<{ options?: { forceAskDuplicates?: boolean; batchToken?: number } }> = [];
+    const { ops } = buildOps({
+      resolveUploadDuplicateName: async (name, _dir, options) => {
+        calls.push({ options });
+        return { proceed: true, name };
+      },
+    });
+    globalWindow.dbxPlugin = {
+      invoke: vi.fn(async (method: string) =>
+        method === "sftp/upload/start" ? { taskId: "t1", chunkSize: 1 } : {},
+      ),
+      sendBinary: vi.fn(async () => undefined),
+    };
+
+    await ops.uploadSource("a.txt", 0, async () => new Uint8Array(0), undefined, "/dir", { batchToken: 7 });
+
+    expect(calls).toEqual([{ options: { forceAskDuplicates: false, batchToken: 7 } }]);
+  });
+
+  it("passes forceAskDuplicates on the first remote resolution too", async () => {
+    const calls: Array<{ options?: { forceAskDuplicates?: boolean } }> = [];
+    const { ops } = buildOps({
+      resolveUploadDuplicateName: async (name, _dir, options) => {
+        calls.push({ options });
+        return { proceed: true, name };
+      },
+    });
+    globalWindow.dbxPlugin = {
+      invoke: vi.fn(async (method: string) =>
+        method === "sftp/upload/start" ? { taskId: "t1", chunkSize: 1 } : {},
+      ),
+      sendBinary: vi.fn(async () => undefined),
+    };
+
+    await ops.uploadSource("a.txt", 0, async () => new Uint8Array(0), undefined, "/dir", {
+      forceAskDuplicates: true,
+    });
+
+    expect(calls).toEqual([{ options: { forceAskDuplicates: true } }]);
   });
 });
 

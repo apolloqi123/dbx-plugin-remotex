@@ -25,6 +25,9 @@ pub(crate) const REFRESH_ARM_DELAY: Duration = Duration::from_secs(86_400);
 /// Bounded backpressure for input/clipboard commands.
 pub(crate) const COMMAND_CHANNEL_CAPACITY: usize = 256;
 
+/// Cumulative reconnects per worker lifetime (ladder resets, total does not).
+const MAX_TOTAL_RECONNECTS: u32 = 50;
+
 pub(crate) fn spawn_worker(
     session_id: String,
     entry: Arc<VncSessionEntry>,
@@ -44,6 +47,7 @@ pub(crate) fn spawn_worker(
             emitter.event("vnc/session/state", payload)
         };
         let mut attempt: u32 = 0;
+        let mut total: u32 = 0;
         loop {
             if entry.close_requested.load(Ordering::Acquire) {
                 return;
@@ -52,9 +56,7 @@ pub(crate) fn spawn_worker(
             let _ = emit_state("connecting", None);
             match run_generation(&session_id, &entry, generation, &emitter).await {
                 GenerationEnd::Closed | GenerationEnd::Superseded => {
-                    // Only the current generation may publish the terminal
-                    // state (close() already emitted it; reconnect() has a
-                    // fresh worker that owns the session now).
+                    // Only the current generation may publish the terminal state.
                     if entry.generation.load(Ordering::Acquire) == generation
                         && !entry.close_requested.load(Ordering::Acquire)
                     {
@@ -68,26 +70,29 @@ pub(crate) fn spawn_worker(
                     retryable,
                     was_active,
                 } => {
-                    let _ = emit_state("error", Some(error));
-                    if !retryable
-                        || attempt >= entry.reconnect_attempts
+                    if entry.generation.load(Ordering::Acquire) != generation
                         || entry.close_requested.load(Ordering::Acquire)
-                        || entry.generation.load(Ordering::Acquire) != generation
                     {
+                        return;
+                    }
+                    let was_active = was_active
+                        || entry.connected_generation.load(Ordering::Acquire) == generation;
+                    if was_active {
+                        attempt = 0;
+                    }
+                    let will_retry = retryable
+                        && (was_active || attempt < entry.reconnect_attempts)
+                        && total < MAX_TOTAL_RECONNECTS;
+                    if !will_retry {
+                        let _ = emit_state("error", Some(error));
                         let _ = emit_state("closed", None);
                         sessions.write().await.remove(&session_id);
                         return;
                     }
-                    // 活跃代际（完成过握手、进入过泵循环）的失败是"服务过一
-                    // 段时间再断"：退避梯子复位重新计步——attempt 贯穿 worker
-                    // 生命周期不复位的话，长会话经历几次偶发断线后就会因
-                    // 梯子耗尽被永久关闭。总预算由 reconnect_attempts 每次
-                    // 重新给满（与 rdp ReconnectBudget.on_active_generation
-                    // 的语义一致：attempt 复位、预算另计）。
-                    if was_active {
-                        attempt = 0;
-                    }
+                    // Retries left: show reconnecting instead of a failed flash.
+                    let _ = emit_state("connecting", None);
                     attempt += 1;
+                    total += 1;
                     tokio::time::sleep(reconnect_delay(attempt)).await;
                 }
             }
@@ -106,9 +111,10 @@ pub(crate) async fn run_generation(
     if entry.generation.load(Ordering::Acquire) != generation {
         return GenerationEnd::Superseded;
     }
-    // Password is validated at start; re-check before the DES key so a
-    // future reconnect path can never truncate silently.
-    if let Err(error) = validate_password(entry.password.as_ref().map(|p| p.as_str())) {
+    if let Err(error) = validate_credentials(
+        entry.username.as_deref(),
+        entry.password.as_ref().map(|p| p.as_str()),
+    ) {
         return GenerationEnd::Failed {
             error,
             retryable: false,
@@ -116,6 +122,7 @@ pub(crate) async fn run_generation(
         };
     }
     let password = entry.password.clone().unwrap_or_default();
+    let username = entry.username.clone().unwrap_or_default();
     let stream = match tokio::time::timeout(
         CONNECT_TIMEOUT,
         TcpStream::connect((entry.runtime_host.as_str(), entry.runtime_port)),
@@ -146,29 +153,28 @@ pub(crate) async fn run_generation(
             };
         }
     };
-    // The auth closure always exists so the future keeps one concrete type;
-    // with no password it answers `NoPassword` (upstream behaviour: a server
-    // that insists on VNC-Auth fails the handshake with a readable error).
-    let state = match VncConnector::new(stream)
-        .set_auth_method(async move {
-            if password.is_empty() {
-                Err(VncError::NoPassword)
-            } else {
-                Ok((*password).clone())
-            }
-        })
-        .set_pixel_format(PixelFormat::rgba())
-        .add_encoding(VncEncoding::ExtendedDesktopSizePseudo)
-        .add_encoding(VncEncoding::DesktopSizePseudo)
-        .add_encoding(VncEncoding::CursorPseudo)
-        .add_encoding(VncEncoding::CopyRect)
-        .add_encoding(VncEncoding::Zrle)
-        .add_encoding(VncEncoding::Trle)
-        .add_encoding(VncEncoding::Tight)
-        .add_encoding(VncEncoding::Raw)
-        .allow_shared(true)
-        .build()
-    {
+    let state = match {
+        let ard_password = (*password).clone();
+        let mut connector = VncConnector::new(stream)
+            .set_auth_method(
+                async move { classic_auth_secret(&password).map_err(VncError::General) },
+            )
+            .set_pixel_format(PixelFormat::rgba())
+            .add_encoding(VncEncoding::ExtendedDesktopSizePseudo)
+            .add_encoding(VncEncoding::DesktopSizePseudo)
+            .add_encoding(VncEncoding::CursorPseudo)
+            .add_encoding(VncEncoding::LastRectPseudo)
+            .add_encoding(VncEncoding::CopyRect)
+            .add_encoding(VncEncoding::Zrle)
+            .add_encoding(VncEncoding::Trle)
+            .add_encoding(VncEncoding::Tight)
+            .add_encoding(VncEncoding::Raw)
+            .allow_shared(true);
+        if !username.trim().is_empty() {
+            connector = connector.set_ard_credentials(username.trim(), ard_password);
+        }
+        connector.build()
+    } {
         Ok(state) => state,
         Err(error) => return GenerationEnd::failed(error),
     };
@@ -205,25 +211,44 @@ pub(crate) async fn run_generation(
             "state": "connected",
         }),
     );
-
+    entry
+        .connected_generation
+        .store(generation, Ordering::Release);
+    // Auth succeeded: remember account + password (account-agnostic key too).
+    if let (Some(dir), Some(password)) = (entry.credential_dir.as_deref(), entry.password.as_ref())
+    {
+        let username = entry.username.as_deref().unwrap_or("");
+        let payload = json!({ "username": username, "password": password.as_str() }).to_string();
+        let keys = [vnc_credential_key(Some(username)), vnc_credential_key(None)];
+        for key in keys
+            .into_iter()
+            .take(if username.is_empty() { 1 } else { 2 })
+        {
+            if let Err(error) = crate::features::remote_files::credentials::save(
+                dir,
+                &entry.host,
+                entry.port,
+                &key,
+                &payload,
+            ) {
+                eprintln!("[dbx-plugin-sshx] vnc credential save failed: {error}");
+            }
+        }
+    }
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<VncCommand>(COMMAND_CHANNEL_CAPACITY);
     *entry.command_sender.lock().await = Some(cmd_tx);
 
-    // Reconnect repaint: push the retained desktop as one full-frame patch,
-    // then ask the server for a full refresh so new damage keeps flowing.
+    // Reconnect repaint (compressed via the batch path) + full refresh.
     {
         let framebuffer = entry.framebuffer.lock().await;
         if let Some(desktop) = framebuffer.as_ref() {
-            let sequence = entry.frame_sequence.fetch_add(1, Ordering::AcqRel);
-            match desktop.full_frame_bytes(sequence) {
-                Ok(frame) => publish_frame(session_id, &frame, emitter),
-                Err(error) => eprintln!("[dbx-plugin-sshx] vnc full-frame repaint failed: {error}"),
-            }
+            repaint_desktop(session_id, entry, emitter, desktop);
             let _ = client.input(X11Event::FullRefresh).await;
         }
     }
 
     let mut pressed_keys = Vec::<u32>::new();
+    let mut batch = VncFrameBatch::new();
     let mut poll = tokio::time::interval(EVENT_POLL_INTERVAL);
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut refresh_due = false;
@@ -240,8 +265,15 @@ pub(crate) async fn run_generation(
                     match client.poll_event().await {
                         Ok(Some(event)) => {
                             if let Some(end) =
-                                handle_vnc_event(session_id, entry, generation, event, emitter)
-                                    .await
+                                handle_vnc_event(
+                                    session_id,
+                                    entry,
+                                    generation,
+                                    event,
+                                    emitter,
+                                    &mut batch,
+                                )
+                                .await
                             {
                                 fatal = Some(end);
                                 break;
@@ -258,6 +290,8 @@ pub(crate) async fn run_generation(
                         }
                     }
                 }
+                // One binary message per tick; the webview draws it in one rAF.
+                batch.flush(session_id, entry, emitter);
                 if let Some(end) = fatal {
                     break end;
                 }
@@ -276,8 +310,17 @@ pub(crate) async fn run_generation(
                         break GenerationEnd::failed(error);
                     }
                 }
-                Some(VncCommand::Resize { width, height }) => {
-                    spawn_resize(client.clone(), session_id.to_string(), width, height);
+                Some(VncCommand::Resize { width, height, request_id }) => {
+                    // Pending pixels belong to the old geometry.
+                    batch.flush(session_id, entry, emitter);
+                    spawn_resize(
+                        client.clone(),
+                        session_id.to_string(),
+                        width,
+                        height,
+                        request_id,
+                        emitter.clone(),
+                    );
                 }
                 Some(VncCommand::Clipboard(text)) => {
                     if let Err(error) = client.input(X11Event::CopyText(text)).await {
@@ -285,13 +328,13 @@ pub(crate) async fn run_generation(
                     }
                 }
                 Some(VncCommand::Close) | None => {
+                    batch.flush(session_id, entry, emitter);
                     break GenerationEnd::Closed;
                 }
             },
         }
     };
-    // Clear only when this generation still owns the channel: a superseded
-    // worker must not drop the successor's sender.
+    // Clear only when this generation still owns the channel.
     if entry.generation.load(Ordering::Acquire) == generation {
         *entry.command_sender.lock().await = None;
     }
@@ -351,12 +394,14 @@ pub(crate) async fn handle_vnc_event(
     generation: u64,
     event: VncEvent,
     emitter: &PluginEmitter,
+    batch: &mut VncFrameBatch,
 ) -> Option<GenerationEnd> {
     if entry.generation.load(Ordering::Acquire) != generation {
         return Some(GenerationEnd::Superseded);
     }
     match event {
         VncEvent::SetResolution(Screen { width, height }) => {
+            batch.flush(session_id, entry, emitter);
             let framebuffer = match VncFramebuffer::new(width, height) {
                 Ok(framebuffer) => framebuffer,
                 Err(error) => {
@@ -389,17 +434,8 @@ pub(crate) async fn handle_vnc_event(
                     was_active: true,
                 });
             }
-            let sequence = entry.frame_sequence.fetch_add(1, Ordering::AcqRel);
-            match desktop.patch_bytes(sequence, rect, &pixels) {
-                Ok(frame) => publish_frame(session_id, &frame, emitter),
-                Err(error) => {
-                    return Some(GenerationEnd::Failed {
-                        error,
-                        retryable: false,
-                        was_active: true,
-                    });
-                }
-            }
+            let dims = desktop.size();
+            batch.push(session_id, entry, emitter, dims, rect, &pixels);
             None
         }
         VncEvent::JpegImage(rect, jpeg) => {
@@ -431,17 +467,8 @@ pub(crate) async fn handle_vnc_event(
                     was_active: true,
                 });
             }
-            let sequence = entry.frame_sequence.fetch_add(1, Ordering::AcqRel);
-            match desktop.patch_bytes(sequence, rect, &pixels) {
-                Ok(frame) => publish_frame(session_id, &frame, emitter),
-                Err(error) => {
-                    return Some(GenerationEnd::Failed {
-                        error,
-                        retryable: false,
-                        was_active: true,
-                    });
-                }
-            }
+            let dims = desktop.size();
+            batch.push(session_id, entry, emitter, dims, rect, &pixels);
             None
         }
         VncEvent::Copy(dst, src) => {
@@ -464,17 +491,8 @@ pub(crate) async fn handle_vnc_event(
                     });
                 }
             };
-            let sequence = entry.frame_sequence.fetch_add(1, Ordering::AcqRel);
-            match desktop.patch_bytes(sequence, dst, &pixels) {
-                Ok(frame) => publish_frame(session_id, &frame, emitter),
-                Err(error) => {
-                    return Some(GenerationEnd::Failed {
-                        error,
-                        retryable: false,
-                        was_active: true,
-                    });
-                }
-            }
+            let dims = desktop.size();
+            batch.push(session_id, entry, emitter, dims, dst, &pixels);
             None
         }
         VncEvent::Text(text) => {
@@ -490,10 +508,8 @@ pub(crate) async fn handle_vnc_event(
             None
         }
         VncEvent::DesktopUpdate(update) => {
-            // ExtendedDesktopSize reply (our resize or another client's):
-            // the retained desktop must adopt the new geometry before the
-            // following image updates arrive, otherwise their bounds check
-            // fails against the old framebuffer.
+            // Adopt the new geometry after flushing old-geometry rects.
+            batch.flush(session_id, entry, emitter);
             let layout = update.layout?;
             let mut framebuffer = entry.framebuffer.lock().await;
             match apply_desktop_layout(&mut framebuffer, layout.width, layout.height) {

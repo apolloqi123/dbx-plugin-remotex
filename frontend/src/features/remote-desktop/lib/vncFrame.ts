@@ -9,7 +9,13 @@
 // 硬编码同一 hex。键盘/指针映射改写自 NyaTerm vncInput.ts（MIT）。
 // 全部为纯函数：不触 DOM/桥接，便于单测。
 
+import { unzlibSync } from "fflate";
+
 export type VncPixelFormat = "RGBA8888";
+
+/** 画布缩放模式：fit 等比适应（黑边）、cover 等比铺满（滚动）、
+ *  stretch 非等比拉伸、actual 1:1 原始像素。 */
+export type VncScaleMode = "fit" | "cover" | "stretch" | "actual";
 
 export interface VncFramePatch {
   /** 单调递增（sidecar 跨重连持续递增），乱序补丁直接丢弃。 */
@@ -35,7 +41,43 @@ export type VncInputEvent =
 
 const HEADER_BYTES = 44;
 const FORMAT_RGBA8888 = 2;
+const FORMAT_RGBA_ZLIB = 5; // single patch, zlib stream of stride * height RGBA
 const BYTES_PER_PIXEL = 4;
+/** Hard cap on inflated bytes (4K RGBA is ~33 MiB) so a malformed zlib stream
+ *  cannot balloon the webview heap. */
+const MAX_INFLATE_BYTES = 64 * 1024 * 1024;
+/** Whole-message cap for one batch: several 4K rects plus overlap retransmits
+ *  fit comfortably, while a decompression bomb is rejected outright. */
+export const MAX_BATCH_INFLATE_BYTES = 128 * 1024 * 1024;
+
+/** Throws when one more inflated rect would exceed the per-batch budget. */
+export function checkBatchInflateBudget(total: number, next: number): void {
+  if (total + next > MAX_BATCH_INFLATE_BYTES) {
+    throw new Error("VNC batch frame exceeds the batch inflate cap");
+  }
+}
+
+/**
+ * Inflates a zlib payload into a buffer we allocate ourselves. Passing `out`
+ * stops fflate from growing its own buffer, so a stream that expands past the
+ * declared `size` cannot exhaust memory; the returned view must be exactly
+ * `size` bytes, which also rejects truncated streams.
+ */
+function inflateExact(compressed: Uint8Array, size: number): Uint8Array {
+  if (size > MAX_INFLATE_BYTES) {
+    throw new Error("VNC compressed payload exceeds the inflate cap");
+  }
+  let out: Uint8Array;
+  try {
+    out = unzlibSync(compressed, { out: new Uint8Array(size + 1) });
+  } catch {
+    throw new Error("VNC compressed payload is not a valid zlib stream");
+  }
+  if (out.length !== size) {
+    throw new Error("VNC compressed payload size mismatch");
+  }
+  return out;
+}
 
 function checkedProduct(left: number, right: number, label: string): number {
   const product = left * right;
@@ -92,7 +134,7 @@ export function decodeVncFramePatch(
     throw new Error("VNC frame patch stride is too small");
   }
   const requiredPayloadLength = checkedProduct(stride, height, "payload size");
-  if (payloadLength < requiredPayloadLength) {
+  if (format !== FORMAT_RGBA_ZLIB && payloadLength < requiredPayloadLength) {
     throw new Error("VNC frame patch payload is too small for stride and height");
   }
   const right = checkedSum(x, width, "horizontal bounds");
@@ -100,8 +142,19 @@ export function decodeVncFramePatch(
   if (right > desktopWidth || bottom > desktopHeight) {
     throw new Error("VNC frame patch rectangle exceeds desktop bounds");
   }
-  if (format !== FORMAT_RGBA8888) {
+  if (format !== FORMAT_RGBA8888 && format !== FORMAT_RGBA_ZLIB) {
     throw new Error(`Unsupported VNC pixel format ${format}`);
+  }
+  let payload: Uint8Array;
+  if (format === FORMAT_RGBA_ZLIB) {
+    payload = inflateExact(
+      bytes.subarray(HEADER_BYTES, HEADER_BYTES + payloadLength),
+      requiredPayloadLength,
+    );
+  } else {
+    payload = options?.zeroCopy
+      ? bytes.subarray(HEADER_BYTES, HEADER_BYTES + payloadLength)
+      : bytes.slice(HEADER_BYTES, HEADER_BYTES + payloadLength);
   }
   return {
     sequence,
@@ -113,10 +166,107 @@ export function decodeVncFramePatch(
     height,
     stride,
     pixelFormat: "RGBA8888",
-    payload: options?.zeroCopy
-      ? bytes.subarray(HEADER_BYTES, HEADER_BYTES + payloadLength)
-      : bytes.slice(HEADER_BYTES, HEADER_BYTES + payloadLength),
+    payload,
   };
+}
+
+// —— 批量帧（batch frame）—————————————————————————————————————————————
+// sidecar 把一个 poll tick 内收到的多个小矩形合成一条消息（macOS Screen
+// Sharing 一次刷新就有数百个瓦片）。头部 format 槽位 = 3，payloadLen 槽位 =
+// rectCount；随后每矩形 24 字节子头（x/y/w/h/stride/len）+ payload。桌面尺寸
+// 与 sequence 整批共用。单矩形帧保持不变，两种格式都由本函数解码。
+const PIXEL_FORMAT_BATCH = 3;
+const BATCH_RECT_HEADER_BYTES = 24;
+
+/** 解码一帧：返回一个或多个矩形补丁（batch 帧返回 N 个，普通帧返回 1 个）。
+ *  任何字段不合法都抛错，调用方丢弃整帧。 */
+export function decodeVncFramePatches(
+  buffer: ArrayBuffer | Uint8Array,
+  options?: { zeroCopy?: boolean },
+): VncFramePatch[] {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (bytes.byteLength < HEADER_BYTES) {
+    throw new Error("VNC frame patch is too short");
+  }
+  const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (header.getUint32(36, true) !== PIXEL_FORMAT_BATCH) {
+    return [decodeVncFramePatch(buffer, options)];
+  }
+  const sequence = Number(header.getBigUint64(0, true));
+  const desktopWidth = header.getUint32(8, true);
+  const desktopHeight = header.getUint32(12, true);
+  const rectCount = header.getUint32(40, true);
+  if (desktopWidth === 0 || desktopHeight === 0) {
+    throw new Error("VNC batch frame desktop size is empty");
+  }
+  if (rectCount === 0 || rectCount > 65535) {
+    throw new Error("VNC batch frame rect count is invalid");
+  }
+  const patches: VncFramePatch[] = [];
+  let offset = HEADER_BYTES;
+  let inflateTotal = 0;
+  for (let index = 0; index < rectCount; index += 1) {
+    if (offset + BATCH_RECT_HEADER_BYTES > bytes.byteLength) {
+      throw new Error("VNC batch frame rect header is truncated");
+    }
+    const x = header.getUint32(offset, true);
+    const y = header.getUint32(offset + 4, true);
+    const width = header.getUint32(offset + 8, true);
+    const height = header.getUint32(offset + 12, true);
+    const stride = header.getUint32(offset + 16, true);
+    const rawPayloadLength = header.getUint32(offset + 20, true);
+    const compressed = rawPayloadLength >= 0x80000000;
+    const payloadLength = rawPayloadLength & 0x7fffffff;
+    offset += BATCH_RECT_HEADER_BYTES;
+    if (width === 0 || height === 0) {
+      throw new Error("VNC batch frame rect is empty");
+    }
+    if (x + width > desktopWidth || y + height > desktopHeight) {
+      throw new Error("VNC batch frame rect exceeds the desktop bounds");
+    }
+    const rowBytes = width * 4;
+    const requiredPayload = stride * height;
+    if (
+      !Number.isSafeInteger(requiredPayload) ||
+      stride < rowBytes ||
+      (!compressed && payloadLength < requiredPayload)
+    ) {
+      throw new Error("VNC batch frame rect payload is too small");
+    }
+    if (offset + payloadLength > bytes.byteLength) {
+      throw new Error("VNC batch frame rect payload is truncated");
+    }
+    let payload: Uint8Array;
+    if (compressed) {
+      checkBatchInflateBudget(inflateTotal, requiredPayload);
+      inflateTotal += requiredPayload;
+      payload = inflateExact(
+        bytes.subarray(offset, offset + payloadLength),
+        requiredPayload,
+      );
+    } else {
+      payload = options?.zeroCopy
+        ? bytes.subarray(offset, offset + payloadLength)
+        : bytes.slice(offset, offset + payloadLength);
+    }
+    patches.push({
+      sequence,
+      desktopWidth,
+      desktopHeight,
+      x,
+      y,
+      width,
+      height,
+      stride,
+      pixelFormat: "RGBA8888",
+      payload,
+    });
+    offset += payloadLength;
+  }
+  if (offset !== bytes.byteLength) {
+    throw new Error("VNC batch frame has trailing bytes");
+  }
+  return patches;
 }
 
 // —— X keysym 映射（改写自 NyaTerm vncInput.ts）——————————————————
@@ -241,3 +391,4 @@ export function pointerButtonMask(buttons: number): number {
   if (buttons & 2) mask |= VNC_POINTER_BUTTON.right;
   return mask;
 }
+

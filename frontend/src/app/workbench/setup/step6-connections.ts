@@ -50,6 +50,7 @@ export function installWorkbenchConnections(deps: Deps) {
     closeSession,
     requestHostReopenConnection,
     resolveHostKey,
+    resolveStoredConnectionProtocol,
     inactiveWaiting,
     resetTransportReuseState,
   } = useSshConnection({
@@ -398,7 +399,7 @@ export function installWorkbenchConnections(deps: Deps) {
   // （导航/树工作区经工作区解构出的回调接线）。
 
   return {
-    openSession, attachSession, closeSession, requestHostReopenConnection, resolveHostKey, inactiveWaiting, resetTransportReuseState, terminalTransportWatch,
+    openSession, attachSession, closeSession, requestHostReopenConnection, resolveHostKey, resolveStoredConnectionProtocol, inactiveWaiting, resetTransportReuseState, terminalTransportWatch,
     reconnectPending, reconnectCountdown, reconnectWasPending, reconnectTimer, reconnectAttempt, reconnectNextAt, reconnectDelayMs, scheduleReconnect,
     cancelReconnect, reconnectNow, connectCardState, connectLogEntries, reconnect, cancelConnect, startConnect, connectCardReconnectNow,
     openNewSessionTab, openCopiedSessionTab, spawnSessionDialogOpen, spawnSessionCommand, openCommandSessionTab, confirmCommandSessionTab, transferHistory, transferHistoryLoading,

@@ -10,6 +10,8 @@ export interface FileBatchCardState {
   batchId: string;
   filesTotal: number;
   totalBytes: number;
+  /** 编排器记账的单文件失败数（账本只看到 cancelled，区分不了用户取消）。 */
+  failed?: number;
 }
 
 /** 批次编排结束到卡片收尾清空之间的保留窗口：让用户看清最终计数（含失败
@@ -33,6 +35,9 @@ export interface FileBatchCardController {
   /** 新批次开始：取消上一批未决的收尾清空；多文件（>1）建卡，单文件只发
    * id（供任务行打 batchId，不建卡）。 */
   begin(files: ReadonlyArray<{ size: number }>): string;
+  /** 编排器在批次内累计的单文件失败数：任务账本把客户端失败记成 cancelled，
+   * 与用户取消无法区分，卡片失败后缀以此为准。 */
+  markFailed(batchId: string, count: number): void;
   /** 批次编排结束（runTransfers 结算，含中途失败抛出的 finally）：安排收尾
    * 清空；非当前批次（两批重叠时先结束的旧批）不动卡片。 */
   end(batchId: string): void;
@@ -56,6 +61,10 @@ export function createFileBatchCard(box: FileBatchCardBox, schedule: FileBatchCl
         box.value = { batchId, filesTotal: files.length, totalBytes: files.reduce((sum, file) => sum + (Number.isFinite(file.size) && file.size > 0 ? file.size : 0), 0) };
       }
       return batchId;
+    },
+    markFailed(batchId, count) {
+      if (box.value?.batchId !== batchId || count <= 0) return;
+      box.value = { ...box.value, failed: count };
     },
     end(batchId) {
       if (box.value?.batchId !== batchId) return;

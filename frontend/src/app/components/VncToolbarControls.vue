@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { Popover, PopoverAnchor, PopoverContent } from "../../shared/ui/popover/index";
 import WorkbenchGlyph from "../../shared/ui/icons/WorkbenchGlyph.vue";
+import type { VncScaleMode } from "../../features/remote-desktop/lib/vncFrame";
 import type { VncToolbarActions } from "../lib/workbenchToolbarActions";
 
-/** VNC 独立工具组（与 RdpToolbarControls 同构）：缩放三档 + 桌面分辨率 +
+/** VNC 独立工具组（与 RdpToolbarControls 同构）：缩放四档 + 桌面分辨率 +
  *  断开。SSH 字号/分屏/命令类入口在 VNC 会话激活时整组隐藏。 */
 const props = defineProps<{
   t: (key: string, values?: Record<string, string | number>) => string;
@@ -11,11 +12,13 @@ const props = defineProps<{
   vncResizing: boolean;
   vncCanResize: boolean;
   vncAutoFit: boolean;
+  /** null = unknown; false = server refused SetDesktopSize (macOS Screen Sharing). */
+  vncResizeSupported: boolean | null;
   vncDesktopSize: { width: number; height: number } | null;
   actions: VncToolbarActions;
 }>();
 
-const vncScaleMode = defineModel<"fit" | "stretch" | "actual">("vncScaleMode", { required: true });
+const vncScaleMode = defineModel<VncScaleMode>("vncScaleMode", { required: true });
 const vncResolutionOpen = defineModel<boolean>("vncResolutionOpen", { required: true });
 const vncCustomWidth = defineModel<string>("vncCustomWidth", { required: true });
 const vncCustomHeight = defineModel<string>("vncCustomHeight", { required: true });
@@ -36,7 +39,8 @@ const {
 
 <template>
   <div class="vnc-scale-group" role="group" :aria-label="t('vnc.scaleMode')">
-    <button class="icon-button vnc-scale-button" :class="{ 'is-active': vncScaleMode === 'fit' }" :title="t('vnc.scaleMode.fit')" :aria-label="t('vnc.scaleMode.fit')" :aria-pressed="vncScaleMode === 'fit'" @click="vncScaleMode = 'fit'"><WorkbenchGlyph name="rdp-fit" /></button>
+    <button class="icon-button vnc-scale-button" :class="{ 'is-active': vncScaleMode === 'fit' }" :title="t('vnc.scaleMode.fit')" :aria-label="t('vnc.scaleMode.fit')" :aria-pressed="vncScaleMode === 'fit'" @click="enableVncAutoFit"><WorkbenchGlyph name="rdp-fit" /></button>
+    <button class="icon-button vnc-scale-button" :class="{ 'is-active': vncScaleMode === 'cover' }" :title="t('vnc.scaleMode.cover')" :aria-label="t('vnc.scaleMode.cover')" :aria-pressed="vncScaleMode === 'cover'" @click="vncScaleMode = 'cover'"><WorkbenchGlyph name="rdp-cover" /></button>
     <button class="icon-button vnc-scale-button" :class="{ 'is-active': vncScaleMode === 'actual' }" :title="t('vnc.scaleMode.actual')" :aria-label="t('vnc.scaleMode.actual')" :aria-pressed="vncScaleMode === 'actual'" @click="vncScaleMode = 'actual'"><span class="font-step-label" aria-hidden="true">1:1</span></button>
     <button class="icon-button vnc-scale-button" :class="{ 'is-active': vncScaleMode === 'stretch' }" :title="t('vnc.scaleMode.stretch')" :aria-label="t('vnc.scaleMode.stretch')" :aria-pressed="vncScaleMode === 'stretch'" @click="vncScaleMode = 'stretch'"><WorkbenchGlyph name="rdp-stretch" /></button>
   </div>
@@ -60,7 +64,8 @@ const {
           <button class="primary-button" :disabled="!vncCanResize || vncResizing || !vncCustomWidth || !vncCustomHeight" @click="applyVncCustomResolution">{{ t("vnc.resolution.apply") }}</button>
         </div>
         <p v-if="vncDesktopSize" class="muted vnc-resolution-hint">{{ t("vnc.resolution.current", { width: vncDesktopSize.width, height: vncDesktopSize.height }) }}</p>
-        <p class="muted vnc-resolution-hint">{{ t("vnc.resolution.note") }}</p>
+        <p v-if="vncResizeSupported === false" class="muted vnc-resolution-hint">{{ t("vnc.resolution.unsupported") }}</p>
+        <p v-else class="muted vnc-resolution-hint">{{ t("vnc.resolution.note") }}</p>
       </PopoverContent>
     </Popover>
   </div>

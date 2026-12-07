@@ -17,7 +17,7 @@ export function useTransferQueue(options: {
   session: Ref<{ sessionId?: string } | undefined>;
   currentPath: Ref<string>;
   panelSurface: Ref<boolean>;
-  resolveUploadDuplicateName: (name: string, targetDir: string) => Promise<{ proceed: boolean; name: string }>;
+  resolveUploadDuplicateName: (name: string, targetDir: string, options?: { forceAskDuplicates?: boolean; batchToken?: number }) => Promise<{ proceed: boolean; name: string; prechecked?: boolean }>;
   joinRemote: (parent: string, name: string) => string;
   writeU64: (bytes: Uint8Array, offset: number, value: number) => void;
   syncPrefs: () => void;

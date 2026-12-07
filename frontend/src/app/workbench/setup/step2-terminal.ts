@@ -302,7 +302,10 @@ export function installWorkbenchTerminal(deps: Deps) {
     t: (key, values) => late.t(key, values),
     showError,
     session, currentPath, panelSurface,
-    resolveUploadDuplicateName: (name, targetDir) => late.resolveUploadDuplicateName(name, targetDir),
+    // 延迟访问 + 全参数转发：step7 才 install 该 key，setup 期直接读取会触发
+    // late 绑定报错；同时不能少传 options（uploadSource 内部的 forceAsk/
+    // batchToken 会被静默丢弃）。
+    resolveUploadDuplicateName: (name, targetDir, options) => late.resolveUploadDuplicateName(name, targetDir, options),
     joinRemote, writeU64: (...args: any[]) => late.writeU64(...args), syncPrefs,
     refreshTransferHistory: () => late.refreshTransferHistory(),
     refreshResumableUploads: () => late.refreshResumableUploads(),

@@ -6,6 +6,7 @@ import type { VncConnectOptions } from "../components/VncConnectDialog.vue";
 export interface VncConnectionContext {
   host?: string;
   port?: number;
+  username?: string;
 }
 
 export interface VncWorkbenchOptions {
@@ -32,10 +33,15 @@ async function startVncFromConnection(): Promise<boolean> {
   const conn = connection.value;
   if (!conn.host) return false;
   const last = loadLastConnectParams<VncConnectOptions>("vnc-connect-last");
+  const mode = last.scaleMode;
+  // Never carry a remembered macOS account to a different host.
+  const rememberedUser = last.host === conn.host ? last.username : undefined;
+  const username = conn.username?.trim() || rememberedUser;
   return startVncSession({
     host: conn.host,
     port: conn.port && conn.port > 0 ? conn.port : 5900,
-    scaleMode: last.scaleMode === "stretch" || last.scaleMode === "actual" ? last.scaleMode : "fit",
+    ...(username ? { username } : {}),
+    scaleMode: mode === "cover" || mode === "stretch" || mode === "actual" ? mode : "fit",
   });
 }
 

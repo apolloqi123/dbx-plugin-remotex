@@ -35,7 +35,7 @@ const {
   editorPaneRef, editorSplitRatio, editorTabs, ensureExternalEditors, extractEntry,
   fileMenu, filteredBatchQuickCommands, focusSftpPaneOnPointerDown, folderMenuAction,
   goToPath, groupedBatchQuickCommands, hasEditorTabs, isLocalMode,
-  isRdpConnection, isVncMode, killProcessRow, loadDirectory, loadHome, localRecentCommands,
+  isRdpConnection, isVncConnection, isVncMode, killProcessRow, loadDirectory, loadHome, localRecentCommands,
   localUiMode, locale, nudgeSplitDivider, onDividerKeydown, onDockerDividerKeydown, onDrop,
   onEditorDividerKeydown, onFileAreaContextMenu, onFileRowKeydown, onPaneActivated, onSftpClipboardPaste,
   onSftpDragEnter, onSftpDragLeave, onSftpTreeDrop, onShellTabCwd, onShellTabOpened,
@@ -61,7 +61,7 @@ const {
 // Dock 面板只剩主终端一个页签时隐藏窗格页签栏（用户要求精简顶部）；
 // 出现分屏或多个 shell 页签时仍显示，切换/关闭页签的能力不丢失。
 const terminalTabsHidden = computed(() =>
-  isRdpConnection.value || isVncMode.value ||
+  isRdpConnection.value || isVncConnection.value ||
   (panelSurface.value && !terminalLayoutNeedsTabs(terminalLayout.value)),
 );
 
@@ -215,7 +215,7 @@ function dockerTerminalStateEvents(
         </template>
       </TerminalLayoutTree>
         <!-- 批量发送结果浮条：显示在命令条上方，可手动关闭。 -->
-        <div v-if="connected && batchBarOpen && !isRdpConnection && (batchSummary || batchError)" class="batch-bar-status" role="status">
+        <div v-if="connected && batchBarOpen && !isRdpConnection && !isVncConnection && (batchSummary || batchError)" class="batch-bar-status" role="status">
           <template v-if="batchSummary">
             <p :class="batchSummary.failed ? 'task-error' : 'muted'">
               {{ batchSummary.failed ? t("batchSendPartial", { sent: batchSummary.sent, failed: batchSummary.failed }) : t("batchSendSent", { count: batchSummary.sent }) }}
@@ -232,7 +232,7 @@ function dockerTerminalStateEvents(
         <!-- 批量发送命令条（Electerm quick-command bar）：贴终端底部，回车即发送；
              目标选择/快速命令切换/保存为快速命令均在条上完成。 -->
         <BatchBar
-          v-if="connected && batchBarOpen && !isRdpConnection"
+          v-if="connected && batchBarOpen && !isRdpConnection && !isVncConnection"
           v-model:batchTargetsOpen="batchTargetsOpen"
           v-model:batchQuickOpen="batchQuickOpen"
           v-model:batchQuickSearch="batchQuickSearch"
@@ -272,7 +272,7 @@ function dockerTerminalStateEvents(
       </section>
 
       <div
-        v-if="sftpPaneOpen && !isRdpConnection && !localUiMode"
+        v-if="sftpPaneOpen && !isRdpConnection && !isVncConnection && !localUiMode"
         class="divider"
         role="separator"
         :aria-orientation="paneLayout.direction === 'column' ? 'horizontal' : 'vertical'"
@@ -369,7 +369,7 @@ function dockerTerminalStateEvents(
       <!-- 容器管理底部分屏：工作台级全宽底部行，覆盖终端与 SFTP 面板下方。
            上区（终端+SFTP）占比 = dockerSplitRatio（40-80），容器页高度取余量；
            RDP 连接下整体不渲染；本地模式可用（本机 daemon）。 -->
-      <template v-if="dockerPaneOpen && !isRdpConnection">
+      <template v-if="dockerPaneOpen && !isRdpConnection && !isVncConnection">
         <div
           class="docker-divider"
           role="separator"

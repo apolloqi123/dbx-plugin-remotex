@@ -218,4 +218,37 @@ describe("usePluginEvents VNC clipboard sharing", () => {
     handlePluginEvent(backendEvent("vnc/clipboard", { sessionId: "vnc-other", text: "other" }));
     expect(onVncClipboard).toHaveBeenCalledTimes(1);
   });
+
+  it("routes vnc/desktop/resize to the session handler and isolates other sessions", () => {
+    const onVncResizeResult = vi.fn();
+    const vncSession = ref<{ sessionId: string; host: string; port: number } | null>({
+      sessionId: "vnc-1",
+      host: "10.0.0.7",
+      port: 5900,
+    });
+    const { handlePluginEvent } = buildHarness({ vncSession, vncState: ref("running"), onVncResizeResult });
+
+    handlePluginEvent(
+      backendEvent("vnc/desktop/resize", {
+        sessionId: "vnc-1",
+        success: false,
+        supported: false,
+        width: 1920,
+        height: 1080,
+        reason: "unsupported",
+      }),
+    );
+    expect(onVncResizeResult).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: "vnc-1", supported: false, reason: "unsupported" }),
+    );
+
+    handlePluginEvent(
+      backendEvent("vnc/desktop/resize", {
+        sessionId: "vnc-other",
+        success: false,
+        supported: false,
+      }),
+    );
+    expect(onVncResizeResult).toHaveBeenCalledTimes(1);
+  });
 });

@@ -145,6 +145,9 @@ export const PLUGIN_STORE_KEYS: readonly string[] = [
   // 工作台 UI 布局镜像（issue #178，workbenchUiMirror.ts 拆装）：宿主缺
   // workbenchState 桥时的持久兜底（paneOrder/表头/面板开合/列宽/排序等）。
   "ssh-workbench-ui",
+  // 连接协议缓存（connectionProtocolCache）：恢复态标签在 sidecar 协议
+  // 暂存迟到时仍能正确门控 VNC/RDP 右栏与 SSH 入口。
+  "remotex-connection-protocols",
 ];
 
 export const pluginStore = createPluginKvStore([...PLUGIN_STORE_KEYS]);

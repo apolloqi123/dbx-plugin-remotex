@@ -20,7 +20,7 @@
   "source": "https://github.com/apolloqi123/dbx-plugin-remotex",
   "homepage": "https://github.com/apolloqi123/dbx-plugin-remotex",
   "license": "MIT",
-  "releaseNotes": "Fixes command-history corruption after recalling and editing a command with the arrow keys, imports zsh/bash timestamps with aligned metadata, and stops recording password/OTP/selection prompt answers. RDP/VNC/Telnet connections without a saved password are no longer dialed as SSH, and plugin corner radii now follow the host --radius so tabs, popovers and panels match DBX.",
+  "releaseNotes": "SFTP uploads now run one task per top-level folder with overwrite/rename/cancel prompts, continue past individual failures, and show size, mtime and permission bits in file rows. VNC gains a \"fill window\" zoom mode with scroll/pan, remembers the password in the encrypted plugin store, supports macOS Apple ARD account login, batches compressed frame updates for smoother rendering, detects servers that cannot resize, and stops polling the host clipboard in the background. VNC sessions also reclaim the full workbench width like RDP.",
   "localizations": {
     "zh-CN": {
       "name": "RemoteX",

@@ -468,6 +468,11 @@ pub(crate) async fn handle_output_event(
                     // Keep the shared frame-state lock through emission. This
                     // makes mutation, sequence allocation, replay construction
                     // and output publication one total order.
+                    let frame = if entry.compress_frames.load(Ordering::Acquire) {
+                        compress_frame(frame)
+                    } else {
+                        frame
+                    };
                     publish_frame(session_id, &frame, emitter);
                 }
                 Err(error) => {

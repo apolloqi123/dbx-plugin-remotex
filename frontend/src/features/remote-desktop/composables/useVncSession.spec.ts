@@ -98,6 +98,7 @@ describe("useVncSession state machine", () => {
     expect(api.isVncMode.value).toBe(false);
     expect(api.vncTarget.value).toBe("");
     expect(api.vncScaleMode.value).toBe("fit");
+    expect(api.vncResizeSupported.value).toBeNull();
     scope.stop();
   });
 
@@ -138,7 +139,7 @@ describe("useVncSession state machine", () => {
     api.vncSurface.value = surface;
     invoke.mockResolvedValueOnce(startResult());
 
-    const ok = await api.startVncSession(connectOptions({ scaleMode: "stretch", password: "s3cret" }));
+    const ok = await api.startVncSession(connectOptions({ scaleMode: "stretch", username: "111", password: "s3cret" }));
 
     expect(ok).toBe(true);
     expect(invoke).toHaveBeenCalledTimes(1);
@@ -150,6 +151,9 @@ describe("useVncSession state machine", () => {
       runtimeHost: "runtime.local",
       runtimePort: 5901,
       scaleMode: "stretch",
+      batchFrames: true,
+      acceptNeedsCredentials: true,
+      username: "111",
       password: "s3cret",
     });
     expect(api.vncSession.value).toEqual(startResult());
@@ -161,6 +165,30 @@ describe("useVncSession state machine", () => {
     expect(surface.reset).toHaveBeenCalledTimes(1);
     await nextTick();
     expect(surface.canvasFocus).toHaveBeenCalledTimes(1);
+    scope.stop();
+  });
+
+  it("dialog path disables stored credential merging", async () => {
+    const { api, invoke, scope } = createHarness();
+    api.vncSurface.value = buildSurface();
+    invoke.mockResolvedValueOnce(startResult());
+
+    await api.startVncSession(connectOptions({ useStoredCredentials: false }));
+    expect(invoke).toHaveBeenCalledWith("vnc/start", expect.objectContaining({
+      useStoredCredentials: false,
+    }));
+    scope.stop();
+  });
+
+  it("connect: needsCredentials opens the dialog without an error flash", async () => {
+    const { api, invoke, showError, scope } = createHarness();
+    invoke.mockResolvedValueOnce({ needsCredentials: true, host: "10.0.0.7", port: 5900, username: "111" });
+
+    const ok = await api.startVncSession(connectOptions({ username: "111" }));
+    expect(ok).toBe(false);
+    expect(api.vncDialogOpen.value).toBe(true);
+    expect(api.vncSession.value).toBeNull();
+    expect(showError).not.toHaveBeenCalled();
     scope.stop();
   });
 
@@ -191,6 +219,8 @@ describe("useVncSession state machine", () => {
       runtimeHost: "10.0.0.7",
       runtimePort: 5900,
       scaleMode: "fit",
+      batchFrames: true,
+      acceptNeedsCredentials: true,
     });
     scope.stop();
   });
@@ -266,6 +296,22 @@ describe("useVncSession close and cleanup", () => {
     await api.closeVncSession();
     await api.reconnectVncSession();
     expect(invoke).not.toHaveBeenCalledWith("vnc/start", expect.anything());
+    expect(api.vncDialogOpen.value).toBe(true);
+    scope.stop();
+  });
+
+  it("reconnect without an in-memory password asks the backend (vault) and opens the dialog only when needed", async () => {
+    const { api, invoke, scope } = createHarness();
+    invoke.mockResolvedValueOnce(startResult());
+    await api.startVncSession(connectOptions({ username: "111" }));
+    api.markVncClosed("Apple Remote Desktop authentication failed");
+    expect(api.vncDialogOpen.value).toBe(true);
+
+    invoke.mockClear();
+    api.vncDialogOpen.value = false;
+    invoke.mockResolvedValueOnce({ needsCredentials: true, host: "10.0.0.7", port: 5900, username: "111" });
+    await api.reconnectVncSession();
+    expect(invoke).toHaveBeenCalledWith("vnc/start", expect.objectContaining({ host: "10.0.0.7" }));
     expect(api.vncDialogOpen.value).toBe(true);
     scope.stop();
   });
@@ -405,6 +451,7 @@ describe("useVncSession frames, reattach and input", () => {
         sessionId: "vnc-1",
         width: 1200,
         height: 800,
+        requestId: expect.any(Number),
       });
       scope.stop();
     } finally {
@@ -432,6 +479,349 @@ describe("useVncSession frames, reattach and input", () => {
     }
   });
 
+  it("auto-fit: cover fills the pane locally and never renegotiates the remote desktop", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, invoke, scope } = createHarness();
+      api.vncSurface.value = buildSurface();
+      invoke.mockResolvedValueOnce(startResult());
+      await api.startVncSession(connectOptions({ scaleMode: "cover" }));
+      invoke.mockClear();
+
+      api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
+      await nextTick();
+      await vi.advanceTimersByTimeAsync(600);
+
+      expect(api.vncScaleMode.value).toBe("cover");
+      expect(invoke).not.toHaveBeenCalledWith("vnc/resize", expect.anything());
+      scope.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resize result: unsupported stops auto-fit, disables the menu and notifies once", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, invoke, showNotice, scope } = createHarness();
+      api.vncSurface.value = buildSurface();
+      invoke.mockResolvedValueOnce(startResult());
+      await api.startVncSession(connectOptions());
+      api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
+      await nextTick();
+      invoke.mockClear();
+
+      api.handleVncResizeResult({ sessionId: "vnc-1", success: false, supported: false, reason: "unsupported" });
+      expect(api.vncResizeSupported.value).toBe(false);
+      expect(api.vncAutoFit.value).toBe(false);
+      expect(api.vncCanResize.value).toBe(false);
+      expect(showNotice).toHaveBeenCalledTimes(1);
+      expect(showNotice).toHaveBeenCalledWith("vnc.resizeUnsupported");
+
+      // Repeated outcomes never re-notify and never renegotiate.
+      api.handleVncResizeResult({ sessionId: "vnc-1", success: false, supported: false });
+      api.onVncSurfaceResize({ width: 1400, height: 900 });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(showNotice).toHaveBeenCalledTimes(1);
+      expect(invoke).not.toHaveBeenCalledWith("vnc/resize", expect.anything());
+      scope.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resize result: transient failures stay retryable and manual failures are surfaced", async () => {
+    const { api, invoke, showNotice, scope } = createHarness();
+    api.vncSurface.value = buildSurface();
+    invoke.mockResolvedValueOnce(startResult());
+    await api.startVncSession(connectOptions());
+    api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
+    await nextTick();
+
+    await api.applyVncResolution(1280, 800);
+    api.handleVncResizeResult({ sessionId: "vnc-1", success: false, supported: null, width: 1280, height: 800, reason: "timeout" });
+    expect(api.vncResizeSupported.value).toBeNull();
+    expect(api.vncCanResize.value).toBe(true);
+    expect(showNotice).toHaveBeenCalledWith("vnc.resizeFailed");
+
+    api.handleVncResizeResult({ sessionId: "vnc-1", success: true, supported: true, width: 1280, height: 800 });
+    expect(api.vncResizeSupported.value).toBe(true);
+    scope.stop();
+  });
+
+  it("auto-fit: switching to a non-fit scale mode stops auto renegotiation", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, invoke, scope } = createHarness();
+      api.vncSurface.value = buildSurface();
+      invoke.mockResolvedValueOnce(startResult());
+      await api.startVncSession(connectOptions());
+      api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
+      await nextTick();
+      invoke.mockClear();
+
+      // Picking cover/actual/stretch must turn auto-fit off, otherwise the next
+      // container resize (or a later fit click) would renegotiate needlessly.
+      api.vncScaleMode.value = "cover";
+      await nextTick();
+      expect(api.vncAutoFit.value).toBe(false);
+      api.onVncSurfaceResize({ width: 1400, height: 900 });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(invoke).not.toHaveBeenCalledWith("vnc/resize", expect.anything());
+
+      api.vncScaleMode.value = "actual";
+      await nextTick();
+      api.onVncSurfaceResize({ width: 1500, height: 1000 });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(invoke).not.toHaveBeenCalledWith("vnc/resize", expect.anything());
+      scope.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resize result: an event arriving before the RPC reply is still attributed to the manual request", async () => {
+    const { api, invoke, showNotice, scope } = createHarness();
+    api.vncSurface.value = buildSurface();
+    invoke.mockResolvedValueOnce(startResult());
+    await api.startVncSession(connectOptions());
+    api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
+    await nextTick();
+
+    let resolveResize: ((value: unknown) => void) | undefined;
+    invoke.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveResize = resolve;
+      }),
+    );
+    const pending = api.applyVncResolution(1280, 800);
+    const manualRequestId = invoke.mock.calls.find(([method]) => method === "vnc/resize")?.[1].requestId as number;
+    // The sidecar event races ahead of the RPC reply.
+    api.handleVncResizeResult({
+      sessionId: "vnc-1",
+      success: false,
+      supported: null,
+      width: 1280,
+      height: 800,
+      reason: "timeout",
+      requestId: manualRequestId,
+    });
+    expect(showNotice).toHaveBeenCalledWith("vnc.resizeFailed");
+    resolveResize?.(undefined);
+    await pending;
+    scope.stop();
+  });
+
+  it("resize result: outcomes are attributed by request id, not by size", async () => {
+    const { api, invoke, showNotice, scope } = createHarness();
+    api.vncSurface.value = buildSurface();
+    invoke.mockResolvedValueOnce(startResult());
+    await api.startVncSession(connectOptions());
+    api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
+    await nextTick();
+
+    await api.applyVncResolution(1280, 800);
+    const manualRequestId = invoke.mock.calls.find(([method]) => method === "vnc/resize")?.[1].requestId as number;
+    expect(manualRequestId).toBeGreaterThan(0);
+
+    // An automatic request for the same dimensions fails first: its id does not
+    // match, so it must not be reported as the user's manual failure.
+    api.handleVncResizeResult({
+      sessionId: "vnc-1",
+      success: false,
+      supported: null,
+      width: 1280,
+      height: 800,
+      reason: "busy",
+      requestId: manualRequestId - 1,
+    });
+    expect(showNotice).not.toHaveBeenCalledWith("vnc.resizeFailed");
+
+    // The manual request's own outcome still surfaces.
+    api.handleVncResizeResult({
+      sessionId: "vnc-1",
+      success: false,
+      supported: null,
+      width: 1280,
+      height: 800,
+      reason: "timeout",
+      requestId: manualRequestId,
+    });
+    expect(showNotice).toHaveBeenCalledWith("vnc.resizeFailed");
+    scope.stop();
+  });
+
+  it("resize result: an expired manual request is no longer attributed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, invoke, showNotice, scope } = createHarness();
+      api.vncSurface.value = buildSurface();
+      invoke.mockResolvedValueOnce(startResult());
+      await api.startVncSession(connectOptions());
+      api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
+      await nextTick();
+
+      await api.applyVncResolution(1280, 800);
+      const resizeCall = invoke.mock.calls.find(([method]) => method === "vnc/resize");
+      const manualRequestId = (resizeCall?.[1] as { requestId: number }).requestId;
+
+      // A lost outcome must not keep the request pending forever.
+      await vi.advanceTimersByTimeAsync(60_001);
+      api.handleVncResizeResult({
+        sessionId: "vnc-1",
+        success: false,
+        supported: null,
+        width: 1280,
+        height: 800,
+        reason: "timeout",
+        requestId: manualRequestId,
+      });
+      expect(showNotice).not.toHaveBeenCalledWith("vnc.resizeFailed");
+      scope.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resize result: an automatic event with a different request id never consumes the manual request", async () => {
+    const { api, invoke, showNotice, scope } = createHarness();
+    api.vncSurface.value = buildSurface();
+    invoke.mockResolvedValueOnce(startResult());
+    await api.startVncSession(connectOptions());
+    api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
+    await nextTick();
+
+    await api.applyVncResolution(1280, 800);
+    const manual = invoke.mock.calls.find((call) => call[0] === "vnc/resize")?.[1] as { requestId: number };
+
+    // Same dimensions, different request id: an in-flight auto resize result
+    // must not be attributed to the manual request.
+    api.handleVncResizeResult({
+      sessionId: "vnc-1",
+      success: false,
+      supported: null,
+      width: 1280,
+      height: 800,
+      reason: "timeout",
+      requestId: manual.requestId + 1,
+    });
+    expect(showNotice).not.toHaveBeenCalledWith("vnc.resizeFailed");
+
+    // The real manual outcome still surfaces its failure.
+    api.handleVncResizeResult({
+      sessionId: "vnc-1",
+      success: false,
+      supported: null,
+      width: 1280,
+      height: 800,
+      reason: "denied",
+      requestId: manual.requestId,
+    });
+    expect(showNotice).toHaveBeenCalledWith("vnc.resizeFailed");
+    scope.stop();
+  });
+
+  it("resize result: live=false is surfaced instead of leaving a pending request", async () => {
+    const { api, invoke, showNotice, scope } = createHarness();
+    api.vncSurface.value = buildSurface();
+    invoke.mockResolvedValueOnce(startResult());
+    await api.startVncSession(connectOptions());
+    api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
+    await nextTick();
+
+    invoke.mockResolvedValueOnce({ live: false });
+    await api.applyVncResolution(1280, 800);
+    expect(showNotice).toHaveBeenCalledWith("vnc.resizeFailed");
+    expect(api.vncResizing.value).toBe(false);
+    scope.stop();
+  });
+
+  it("auto-fit: a timeout stops further automatic renegotiation", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, invoke, scope } = createHarness();
+      api.vncSurface.value = buildSurface();
+      invoke.mockResolvedValueOnce(startResult());
+      await api.startVncSession(connectOptions());
+      api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
+      await nextTick();
+      invoke.mockClear();
+
+      api.onVncSurfaceResize({ width: 1400, height: 900 });
+      await vi.advanceTimersByTimeAsync(400);
+      expect(invoke).toHaveBeenCalledWith("vnc/resize", expect.objectContaining({ width: 1400, height: 900 }));
+      api.handleVncResizeResult({ sessionId: "vnc-1", success: false, supported: null, reason: "timeout" });
+      expect(api.vncAutoFit.value).toBe(false);
+
+      api.onVncSurfaceResize({ width: 1500, height: 1000 });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      scope.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resize result: an unsupported layout stops auto-fit but keeps manual resize available", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, invoke, scope } = createHarness();
+      api.vncSurface.value = buildSurface();
+      invoke.mockResolvedValueOnce(startResult());
+      await api.startVncSession(connectOptions());
+      api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
+      await nextTick();
+      invoke.mockClear();
+
+      api.onVncSurfaceResize({ width: 1400, height: 900 });
+      await vi.advanceTimersByTimeAsync(400);
+      api.handleVncResizeResult({
+        sessionId: "vnc-1",
+        success: false,
+        supported: true,
+        reason: "unsupported-layout",
+      });
+
+      expect(api.vncAutoFit.value).toBe(false);
+      // The server understands SetDesktopSize; only this layout is unsupported.
+      expect(api.vncResizeSupported.value).toBe(true);
+      expect(api.vncCanResize.value).toBe(true);
+
+      api.onVncSurfaceResize({ width: 1500, height: 1000 });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      scope.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("auto-fit: a denied outcome stops further automatic renegotiation", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, invoke, scope } = createHarness();
+      api.vncSurface.value = buildSurface();
+      invoke.mockResolvedValueOnce(startResult());
+      await api.startVncSession(connectOptions());
+      api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
+      await nextTick();
+      invoke.mockClear();
+
+      api.onVncSurfaceResize({ width: 1400, height: 900 });
+      await vi.advanceTimersByTimeAsync(400);
+      api.handleVncResizeResult({ sessionId: "vnc-1", success: false, supported: true, reason: "denied" });
+      expect(api.vncAutoFit.value).toBe(false);
+      expect(api.vncCanResize.value).toBe(true);
+
+      api.onVncSurfaceResize({ width: 1500, height: 1000 });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      scope.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("auto-fit: surface resizes are debounced and renegotiated", async () => {
     vi.useFakeTimers();
     try {
@@ -451,6 +841,7 @@ describe("useVncSession frames, reattach and input", () => {
         sessionId: "vnc-1",
         width: 1400,
         height: 900,
+        requestId: expect.any(Number),
       });
       scope.stop();
     } finally {
@@ -477,6 +868,7 @@ describe("useVncSession frames, reattach and input", () => {
       sessionId: "vnc-1",
       width: 1280,
       height: 800,
+      requestId: expect.any(Number),
     });
     expect(api.vncAutoFit.value).toBe(false);
     expect(showError).not.toHaveBeenCalled();
@@ -490,7 +882,7 @@ describe("useVncSession frames, reattach and input", () => {
     scope.stop();
   });
 
-  it("seeds the initial host clipboard, then syncs later changes to the remote", async () => {
+  it("does not read the host clipboard in the background; explicit paste reads on demand", async () => {
     vi.useFakeTimers();
     try {
       const { api, invoke, scope } = createHarness();
@@ -504,53 +896,25 @@ describe("useVncSession frames, reattach and input", () => {
 
       api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
       await nextTick();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(readText).toHaveBeenCalled();
-      // Clipboard sharing pushes the current host clipboard to the remote once.
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(readText).not.toHaveBeenCalled();
+      expect(invoke).not.toHaveBeenCalledWith("vnc/set-clipboard", expect.anything());
+
+      const paste = api.pasteVncClipboard();
+      await vi.advanceTimersByTimeAsync(100);
+      await paste;
+      expect(readText).toHaveBeenCalledTimes(1);
       expect(invoke).toHaveBeenCalledWith("vnc/set-clipboard", {
         sessionId: "vnc-1",
         text: "initial clipboard",
       });
-
-      readText.mockImplementation(async () => "changed clipboard");
-      await vi.advanceTimersByTimeAsync(1500);
-      expect(invoke).toHaveBeenCalledWith("vnc/set-clipboard", {
-        sessionId: "vnc-1",
-        text: "changed clipboard",
-      });
       scope.stop();
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("stops automatic clipboard reads after three consecutive failures", async () => {
-    vi.useFakeTimers();
-    try {
-      const { api, invoke, scope } = createHarness();
-      api.vncSurface.value = buildSurface();
-      invoke.mockResolvedValueOnce(startResult());
-      await api.startVncSession(connectOptions());
-      const bridge = (window as unknown as { dbxPlugin: { clipboard?: unknown } }).dbxPlugin;
-      const readText = vi.fn(async () => { throw new Error("read failed"); });
-      bridge.clipboard = { readText, writeText: vi.fn(async () => undefined) };
-
-      api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
-      await nextTick();
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.advanceTimersByTimeAsync(1500);
-      await vi.advanceTimersByTimeAsync(1500);
-      expect(readText).toHaveBeenCalledTimes(3);
-
-      await vi.advanceTimersByTimeAsync(1500);
-      expect(readText).toHaveBeenCalledTimes(3);
-      scope.stop();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("writes remote clipboard text to the host and suppresses the poller echo", async () => {
+  it("writes remote clipboard text to the host without a background read-back", async () => {
     const { api, invoke, scope } = createHarness();
     api.vncSurface.value = buildSurface();
     invoke.mockResolvedValueOnce(startResult());
@@ -566,9 +930,36 @@ describe("useVncSession frames, reattach and input", () => {
     invoke.mockClear();
     api.handleVncFrame("vnc-1", frameHeader(1920, 1080));
     await nextTick();
-    await vi.waitFor(() => expect(readText).toHaveBeenCalled());
-    await Promise.resolve();
+    // VNC does not poll the host clipboard in the background; remote→host
+    // writes must not echo back to the remote.
+    expect(readText).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalledWith("vnc/set-clipboard", expect.anything());
+    scope.stop();
+  });
+
+  it("tiny remote framebuffer: notifies once and sends a pointer wake", async () => {
+    const { api, invoke, showNotice, scope } = createHarness();
+    api.vncSurface.value = buildSurface();
+    invoke.mockResolvedValueOnce(startResult());
+    await api.startVncSession(connectOptions());
+    invoke.mockClear();
+
+    api.handleVncFrame("vnc-1", frameHeader(1, 1));
+    await nextTick();
+    expect(showNotice).toHaveBeenCalledWith("vnc.tinyDesktop");
+    expect(invoke).toHaveBeenCalledWith("vnc/input", {
+      sessionId: "vnc-1",
+      kind: "pointer",
+      x: 0,
+      y: 0,
+      buttonMask: 0,
+    });
+
+    invoke.mockClear();
+    api.handleVncFrame("vnc-1", frameHeader(1, 1));
+    await nextTick();
+    expect(showNotice).toHaveBeenCalledTimes(1);
+    expect(invoke).not.toHaveBeenCalledWith("vnc/input", expect.anything());
     scope.stop();
   });
 
@@ -580,7 +971,7 @@ describe("useVncSession frames, reattach and input", () => {
 
     expect(api.vncSession.value).toEqual({ sessionId: "vnc-live", host: "", port: 5900 });
     expect(api.vncState.value).toBe("running");
-    expect(invoke).toHaveBeenCalledWith("vnc/replay", { sessionId: "vnc-live" });
+    expect(invoke).toHaveBeenCalledWith("vnc/replay", { sessionId: "vnc-live", batchFrames: true });
     scope.stop();
   });
 

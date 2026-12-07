@@ -41,6 +41,7 @@ const props = defineProps<{
   aiFixBar: { command: string; exitCode: number } | null;
   aiFixBarStyle: Record<string, string> | undefined;
   isRdpConnection: boolean;
+  isVncConnection: boolean;
   localUiMode: boolean;
   dragActive: boolean;
   sftpViewVisible: boolean;
@@ -113,7 +114,7 @@ const paneClass = computed(() => ({
       <button type="button" class="terminal-ai-fix-btn" @click="emit('fix-with-ai')">{{ t("aiFix.barAction") }}</button>
       <button type="button" class="terminal-ai-fix-close" :title="t('aiFix.barClose')" :aria-label="t('aiFix.barClose')" @click="emit('dismiss-fix')">✕</button>
     </div>
-    <div v-if="!isRdpConnection && !localUiMode && (terminalDragActive || (dragActive && !sftpViewVisible))" class="drop-overlay"><FileUp /><strong>{{ t("terminalDrop.hint") }}</strong></div>
+    <div v-if="!isRdpConnection && !isVncConnection && !localUiMode && (terminalDragActive || (dragActive && !sftpViewVisible))" class="drop-overlay"><FileUp /><strong>{{ t("terminalDrop.hint") }}</strong></div>
     <slot name="panels" />
     <!-- 连接/本地/协议状态层与传输/回放层：组件由 App 装配，插槽仅保序。 -->
     <slot name="status" />

@@ -20,6 +20,15 @@ impl VncSessionRuntime {
         request: VncStartRequest,
         emitter: PluginEmitter,
     ) -> Result<Value, String> {
+        self.start_with_credentials(request, emitter, None).await
+    }
+
+    pub async fn start_with_credentials(
+        &self,
+        request: VncStartRequest,
+        emitter: PluginEmitter,
+        credential_dir: Option<std::path::PathBuf>,
+    ) -> Result<Value, String> {
         let host = request.host.trim().to_string();
         if host.is_empty() {
             return Err("vnc/start: host is required".to_string());
@@ -43,12 +52,20 @@ impl VncSessionRuntime {
             .password
             .filter(|password| !password.is_empty())
             .map(Zeroizing::new);
-        validate_password(password.as_ref().map(|p| p.as_str()))?;
+        let username = request
+            .username
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        validate_credentials(username.as_deref(), password.as_ref().map(|p| p.as_str()))?;
         let scale_mode = match request.scale_mode.as_deref() {
             None | Some("") => ScaleMode::default(),
-            Some(value) => ScaleMode::parse(value)
-                .ok_or_else(|| "vnc/start: scaleMode must be fit, stretch or actual".to_string())?,
+            Some(value) => ScaleMode::parse(value).ok_or_else(|| {
+                "vnc/start: scaleMode must be fit, cover, stretch or actual".to_string()
+            })?,
         };
+        let batch_frames = request.batch_frames.unwrap_or(false);
         let reconnect_attempts = request
             .reconnect_attempts
             .unwrap_or(DEFAULT_RECONNECT_ATTEMPTS)
@@ -62,10 +79,14 @@ impl VncSessionRuntime {
             runtime_host,
             runtime_port,
             password,
+            username,
+            batch_frames: std::sync::atomic::AtomicBool::new(batch_frames),
+            credential_dir,
             scale_mode,
             reconnect_attempts,
             created_at_secs: unix_now_secs(),
             generation: AtomicU64::new(0),
+            connected_generation: AtomicU64::new(0),
             frame_sequence: AtomicU64::new(0),
             close_requested: AtomicBool::new(false),
             command_sender: tokio::sync::Mutex::new(None),
@@ -114,7 +135,13 @@ impl VncSessionRuntime {
     /// (DesktopUpdate → retained framebuffer swap + full refresh), so the
     /// generation/session id stay put. Returns `live=false` when no engine is
     /// attached (dialling/backoff); the request is then dropped.
-    pub async fn resize(&self, session_id: &str, width: u16, height: u16) -> Result<Value, String> {
+    pub async fn resize(
+        &self,
+        session_id: &str,
+        width: u16,
+        height: u16,
+        request_id: Option<u64>,
+    ) -> Result<Value, String> {
         validate_resize_size(width, height)?;
         let entry = self.session(session_id).await?;
         if entry.close_requested.load(Ordering::Acquire) {
@@ -126,16 +153,22 @@ impl VncSessionRuntime {
                 "sessionId": session_id,
                 "success": true,
                 "live": false,
+                "requestId": request_id,
             }));
         };
         let live = sender
-            .send(VncCommand::Resize { width, height })
+            .send(VncCommand::Resize {
+                width,
+                height,
+                request_id,
+            })
             .await
             .is_ok();
         Ok(json!({
             "sessionId": session_id,
             "success": true,
             "live": live,
+            "requestId": request_id,
         }))
     }
 
@@ -230,16 +263,22 @@ impl VncSessionRuntime {
     /// Re-emits the retained desktop as a full patch after a webview remount.
     /// VNC frames are stateful images rather than terminal bytes, so one
     /// complete repaint is the protocol's replay unit.
-    pub async fn replay(&self, session_id: &str, emitter: &PluginEmitter) -> Result<Value, String> {
+    pub async fn replay(
+        &self,
+        session_id: &str,
+        batch_frames: bool,
+        emitter: &PluginEmitter,
+    ) -> Result<Value, String> {
         let entry = self.session(session_id).await?;
+        // Reattached webview may have a different capability set than the one
+        // that opened the session (e.g. cached old frontend after an upgrade).
+        entry.batch_frames.store(batch_frames, Ordering::Release);
         let framebuffer = entry.framebuffer.lock().await;
         let Some(desktop) = framebuffer.as_ref() else {
             return Ok(json!({ "frameCount": 0, "complete": true }));
         };
-        let sequence = entry.frame_sequence.fetch_add(1, Ordering::AcqRel);
-        let frame = desktop.full_frame_bytes(sequence)?;
-        publish_frame(session_id, &frame, emitter);
-        Ok(json!({ "frameCount": 1, "complete": true }))
+        let frame_count = repaint_desktop(session_id, &entry, emitter, desktop);
+        Ok(json!({ "frameCount": frame_count, "complete": true }))
     }
 
     pub async fn list(&self) -> Value {

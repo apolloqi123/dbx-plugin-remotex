@@ -271,7 +271,7 @@ export function installWorkbenchSessionIo(deps: Deps) {
     handleVncFrame, reattachVncSession, onVncSurfaceResize,
     vncDesktopSize, VNC_RESOLUTION_PRESETS, vncAutoFit, vncResizing, vncCanResize, vncResolutionOpen,
     vncCustomWidth, vncCustomHeight, vncResolutionLabel, isVncResolutionActive,
-    applyVncResolution, applyVncCustomResolution, enableVncAutoFit,
+    applyVncResolution, applyVncCustomResolution, enableVncAutoFit, vncResizeSupported, handleVncResizeResult,
   } = useVncSession({
     t, showError, showNotice,
     connectionId,
@@ -507,7 +507,7 @@ export function installWorkbenchSessionIo(deps: Deps) {
     isVncMode, isVncConnection, vncTarget, markVncClosed, startVncSession, closeVncSession, reconnectVncSession, sendVncInput, sendVncClipboard, pasteVncClipboard, receiveVncClipboard, handleVncFrame,
     reattachVncSession, onVncSurfaceResize, vncDesktopSize, VNC_RESOLUTION_PRESETS, vncAutoFit, vncResizing, vncCanResize, vncResolutionOpen,
     vncCustomWidth, vncCustomHeight, vncResolutionLabel, isVncResolutionActive, applyVncResolution,
-    applyVncCustomResolution, enableVncAutoFit, startVncFromConnection, terminalLayout, shellTabSessions, activeTerminalPaneId, shellTabCwd, activePaneCwd, openTerminalSplit,
+    applyVncCustomResolution, enableVncAutoFit, vncResizeSupported, handleVncResizeResult, startVncFromConnection, terminalLayout, shellTabSessions, activeTerminalPaneId, shellTabCwd, activePaneCwd, openTerminalSplit,
     splitTerminalPane, closeTerminalSplit, closePane, createPaneTab, activatePaneTab, closePaneTab, onShellTabOpened, resetTerminalLayout,
     canSplitTerminal, terminalHasSplit, splitTerminalFont, onShellTabCwd, onPaneActivated, syncSftpToActivePane, canOpenShellTab, sessionStatus,
     sessionPillText, terminalErrorDetail, terminalErrorFriendly, connectionIdentity, connectionAuthMethodLabel, dividerResizeHint, sftpSearchDraft,

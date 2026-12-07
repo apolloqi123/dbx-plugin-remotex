@@ -9,7 +9,7 @@ type UploadSource = (
   readChunk: (offset: number, length: number) => Promise<Uint8Array>,
   resume?: { taskId: string; remotePath: string },
   targetDir?: string,
-  options?: { duplicatePreCheckedAbsent?: boolean; batchId?: string },
+  options?: { duplicatePreCheckedAbsent?: boolean; batchId?: string; reserved?: Set<string>; forceAskDuplicates?: boolean; batchToken?: number },
 ) => Promise<boolean>;
 
 interface UploadDuplicatePrompt {
@@ -23,6 +23,7 @@ interface UploadDuplicatePrompt {
  * 本地文件/文件夹/拖拽/剪贴板）共用同一份，批间以
  * resetUploadDuplicateBatchDecision 在每批开头清空。 */
 export function useUploadDuplicates(options: {
+  t: (key: string, values?: Record<string, string | number>) => string;
   uploadSource: UploadSource;
   currentPath: Ref<string>;
   sudoUpload: () => boolean;
@@ -30,23 +31,61 @@ export function useUploadDuplicates(options: {
   session: Ref<{ sessionId?: string } | undefined>;
   transferDuplicateState: Ref<"rename" | "ask" | "overwrite">;
 }) {
-  const { uploadSource, currentPath, sudoUpload, joinRemote, session, transferDuplicateState } = options;
+  const { t, uploadSource, currentPath, sudoUpload, joinRemote, session, transferDuplicateState } = options;
 
-  let uploadDuplicateBatchDecision: "overwrite" | "rename" | undefined;
+  // 每个上传批次一个 token + 独立决策槽：并发批次的「应用到本批」回答
+  // 不能互相复用（否则后一批会静默覆盖用户未确认的目标）；文件与文件夹
+  // 两条车道也各用各的槽。
+  interface BatchDecisionSlot {
+    files?: "overwrite" | "rename";
+    folders?: "overwrite" | "rename";
+  }
+  let batchToken = 0;
+  const batchDecisions = new Map<number, BatchDecisionSlot>();
+  /** 当前弹窗所属批次与车道：决定「应用到本批」写到哪个 token/槽。 */
+  let promptToken = 0;
+  let promptKind: "file" | "folder" = "file";
 
   const uploadDuplicatePrompt = ref<UploadDuplicatePrompt | null>(null);
   const uploadDuplicateApplyAll = ref(false);
 
-/** 批次开头清空决策：所有车道共用这一个槽（见 useUploadChain 调用处）。 */
-function resetUploadDuplicateBatchDecision() {
-  uploadDuplicateBatchDecision = undefined;
+function decisionFor(token: number, kind: "file" | "folder") {
+  const slot = batchDecisions.get(token);
+  return kind === "folder" ? slot?.folders : slot?.files;
+}
+
+/** 批次开头推进 token：新批次看不到上一批的「应用到本批」决定。旧批次若
+ *  还有排队中的询问，仍可按自己的 token 取到决策（保留最近 8 批）。 */
+function resetUploadDuplicateBatchDecision(): number {
+  batchToken += 1;
+  // 保留最近若干批（并发批次可能互相重叠）：驱逐只造成体验退化（重新询问），
+  // 不会跨批复用决策。
+  while (batchDecisions.size > 8) {
+    const oldest = batchDecisions.keys().next().value;
+    if (oldest === undefined) break;
+    batchDecisions.delete(oldest);
+  }
+  return batchToken;
 }
 
 function resolveUploadDuplicate(choice: "overwrite" | "rename" | undefined) {
-  if (choice !== undefined && uploadDuplicateApplyAll.value) uploadDuplicateBatchDecision = choice;
+  if (choice !== undefined && uploadDuplicateApplyAll.value) {
+    const slot = batchDecisions.get(promptToken) ?? {};
+    if (promptKind === "folder") slot.folders = choice;
+    else slot.files = choice;
+    // delete+set：把刚写入的批次移到末尾，驱逐时先淘汰真正最老的批次。
+    batchDecisions.delete(promptToken);
+    batchDecisions.set(promptToken, slot);
+    while (batchDecisions.size > 8) {
+      const oldest = batchDecisions.keys().next().value;
+      if (oldest === undefined) break;
+      batchDecisions.delete(oldest);
+    }
+  }
   uploadDuplicatePrompt.value?.resolve(choice);
   uploadDuplicatePrompt.value = null;
   uploadDuplicateApplyAll.value = false;
+  promptKind = "file";
 }
 
 // 单槽弹窗互斥（promise 链）：runTransfers 以批次上限并发跑上传，两个并发
@@ -55,17 +94,23 @@ function resolveUploadDuplicate(choice: "overwrite" | "rename" | undefined) {
 // 先到者结算完成后再占槽；弹窗 UI 保持一次只问一个。
 let uploadDuplicateAskChain: Promise<unknown> = Promise.resolve();
 
-function askUploadDuplicate(fileName: string, path: string): Promise<"overwrite" | "rename" | undefined> {
+function askUploadDuplicate(
+  fileName: string,
+  path: string,
+  kind: "file" | "folder" = "file",
+  token: number = batchToken,
+): Promise<"overwrite" | "rename" | undefined> {
   const asked = uploadDuplicateAskChain.then(
     () =>
       new Promise<"overwrite" | "rename" | undefined>((resolve) => {
-        // 排队期间本批已确立「应用到全部」决策（并发批次里后来的同名文件在
-        // 首个回答前就排上了队）：直接沿用决策，不再弹窗。否则用户勾选后仍
-        // 会被已排队的同批文件逐个追问。
-        if (uploadDuplicateBatchDecision !== undefined) {
-          resolve(uploadDuplicateBatchDecision);
+        // 排队期间本批已确立「应用到全部」决策：直接沿用，不再弹窗。
+        const existing = decisionFor(token, kind);
+        if (existing !== undefined) {
+          resolve(existing);
           return;
         }
+        promptToken = token;
+        promptKind = kind;
         uploadDuplicatePrompt.value = { fileName, path, resolve };
       }),
   );
@@ -83,7 +128,7 @@ function askUploadDuplicate(fileName: string, path: string): Promise<"overwrite"
  * 并发批次不会互相串扰；批内「应用到全部」决策仍记在
  * uploadDuplicateBatchDecision（每批开头清空）。
  */
-async function resolveUploadDuplicateName(name: string, targetDir: string, options?: { forceAskDuplicates?: boolean }): Promise<{ name: string; proceed: boolean; prechecked?: boolean }> {
+async function resolveUploadDuplicateName(name: string, targetDir: string, options?: { forceAskDuplicates?: boolean; batchToken?: number }): Promise<{ name: string; proceed: boolean; prechecked?: boolean }> {
   const sessionId = session.value?.sessionId;
   if (!sessionId) return { name, proceed: true, prechecked: false };
   const targetPath = joinRemote(targetDir, name);
@@ -94,8 +139,12 @@ async function resolveUploadDuplicateName(name: string, targetDir: string, optio
     const probe = await rpc<{ exists: boolean }>(existsMethod, { sessionId, path: targetPath });
     exists = probe.exists === true;
   } catch {
-    // 预检不可用时不能声称「已确认不存在」：把预检交回 uploadSource 的
-    // 常规策略（ask/rename），避免 duplicatePreCheckedAbsent 静默覆盖。
+    // 强制询问入口（拖拽/文件行）预检失败必须失败关闭：交给 uploadSource
+    // 再探一次仍失败时会按原名上传，等于静默覆盖。非强制路径保留旧的兼容
+    // 语义（旧 sidecar 无 sftp/exists 时仍能上传）。
+    if (options?.forceAskDuplicates) {
+      throw new Error(t("uploadBatch.verifyFailed", { name }));
+    }
     return { name, proceed: true, prechecked: false };
   }
   if (!exists) return { name, proceed: true, prechecked: true };
@@ -104,11 +153,12 @@ async function resolveUploadDuplicateName(name: string, targetDir: string, optio
   if (policy === "overwrite" && !forceAsk) return { name, proceed: true, prechecked: true };
   // ask（或强制询问）批量决策：首个冲突问一次；只有勾选「应用到全部」时
   // resolveUploadDuplicate 才把决策写进批次，否则本次选择只作用于本文件。
-  let decision = uploadDuplicateBatchDecision;
+  const token = options?.batchToken ?? batchToken;
+  let decision = decisionFor(token, "file");
   if ((forceAsk || policy === "ask") && decision === undefined) {
-    const choice = await askUploadDuplicate(name, targetPath);
+    const choice = await askUploadDuplicate(name, targetPath, "file", token);
     if (!choice) return { name, proceed: false, prechecked: false };
-    decision = uploadDuplicateBatchDecision ?? choice;
+    decision = decisionFor(token, "file") ?? choice;
   }
   if ((forceAsk || policy === "ask") && decision === "overwrite") return { name, proceed: true, prechecked: true };
   // rename（或 ask/强制询问选了重命名）：后端探测不冲突新名；旧 sidecar 无该方法时
@@ -130,18 +180,36 @@ async function uploadWithDuplicatePolicy(
   size: number,
   readChunk: (offset: number, length: number) => Promise<Uint8Array>,
   targetDir: string | undefined,
-  options: { batchId?: string; forceAskDuplicates?: boolean },
+  options: { batchId?: string; forceAskDuplicates?: boolean; reserved?: Set<string>; batchToken?: number },
 ): Promise<boolean> {
   if (!options.forceAskDuplicates) {
-    return uploadSource(name, size, readChunk, undefined, targetDir, options.batchId ? { batchId: options.batchId } : undefined);
+    // 批内同名预留统一由 uploadSource 处理（它才知道远端解析后的最终名字）。
+    return uploadSource(name, size, readChunk, undefined, targetDir, {
+      ...(options.batchId ? { batchId: options.batchId } : {}),
+      ...(options.reserved ? { reserved: options.reserved } : {}),
+      ...(options.forceAskDuplicates ? { forceAskDuplicates: true } : {}),
+      ...(options.batchToken !== undefined ? { batchToken: options.batchToken } : {}),
+    });
   }
-  const resolved = await resolveUploadDuplicateName(name, targetDir ?? currentPath.value, { forceAskDuplicates: true });
+  const resolved = await resolveUploadDuplicateName(name, targetDir ?? currentPath.value, { forceAskDuplicates: true, ...(options.batchToken !== undefined ? { batchToken: options.batchToken } : {}) });
   if (!resolved.proceed) return false;
   return uploadSource(resolved.name, size, readChunk, undefined, targetDir, {
     batchId: options.batchId,
     duplicatePreCheckedAbsent: resolved.prechecked === true,
+    ...(options.reserved ? { reserved: options.reserved } : {}),
+    ...(options.batchToken !== undefined ? { batchToken: options.batchToken } : {}),
+    forceAskDuplicates: true,
   });
 }
+
+  /** 文件夹根覆盖询问：复用同名弹窗（覆盖 / 重命名 / 取消 + 应用到本批）。
+   *  已通过「应用到全部」确立批次决策时直接沿用，不再逐个弹窗。 */
+  async function askFolderConflict(name: string, path: string, token: number = batchToken): Promise<"overwrite" | "rename" | undefined> {
+    const existing = decisionFor(token, "folder");
+    if (existing !== undefined) return existing;
+    const choice = await askUploadDuplicate(name, path, "folder", token);
+    return decisionFor(token, "folder") ?? choice;
+  }
 
   return {
     uploadDuplicatePrompt,
@@ -149,6 +217,7 @@ async function uploadWithDuplicatePolicy(
     resolveUploadDuplicate,
     resolveUploadDuplicateName,
     uploadWithDuplicatePolicy,
+    askFolderConflict,
     resetUploadDuplicateBatchDecision,
   };
 }

@@ -25,6 +25,9 @@ const MAX_ENTRIES: usize = 256;
 struct Entry {
     username: String,
     password: Zeroizing<String>,
+    /// Connection host at the time the form was submitted. Used to avoid
+    /// merging stale credentials when the VNC dialog targets another host.
+    host: String,
     /// lifecycle `connection.external_config.protocol`（"rdp"/"telnet"/…），
     /// 供 webview 路由前向 sidecar 查询权威协议（宿主推给 webview 的
     /// connection 上下文不带该字段，见 App.vue connection 计算属性注释）。
@@ -47,6 +50,19 @@ impl NonSshCredentials {
     /// 不存密码是常态，协议丢失会让 webview 把 RDP/VNC 连接当 SSH 拨号。
     /// 空协议不会覆盖已有协议（宿主旧推送缺字段时保持上一次的权威值）。
     pub fn store(&self, connection_id: &str, username: &str, password: &str, protocol: &str) {
+        self.store_with_host(connection_id, "", username, password, protocol);
+    }
+
+    /// Same as [`store`], additionally remembering the connection host so
+    /// protocol start merges can reject stale credentials after a host edit.
+    pub fn store_with_host(
+        &self,
+        connection_id: &str,
+        host: &str,
+        username: &str,
+        password: &str,
+        protocol: &str,
+    ) {
         if connection_id.is_empty() {
             return;
         }
@@ -91,6 +107,7 @@ impl NonSshCredentials {
                 } else {
                     password.to_string()
                 }),
+                host: host.to_string(),
                 protocol,
                 _inserted_at: std::time::Instant::now(),
             },
@@ -122,6 +139,20 @@ impl NonSshCredentials {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .remove(connection_id);
+    }
+
+    /// VNC start merge: only return credentials remembered for the same host,
+    /// so a dialog pointed at another server cannot inherit them.
+    pub fn get_for_host(&self, connection_id: &str, host: &str) -> Option<(String, String)> {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        entries.get(connection_id).and_then(|entry| {
+            let host_matches = host.is_empty() || entry.host.is_empty() || entry.host == host;
+            (!entry.password.is_empty() && host_matches)
+                .then(|| (entry.username.clone(), entry.password.as_str().to_string()))
+        })
     }
 
     /// start 合并时取凭据（owned 拷贝，锁内即释放）。空密码条目只承载
@@ -167,6 +198,23 @@ impl std::fmt::Debug for NonSshCredentials {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_scoped_credentials_do_not_leak_across_hosts() {
+        let registry = NonSshCredentials::new();
+        registry.store_with_host("conn-1", "10.0.0.7", "ops", "s3cret", "vnc");
+        assert_eq!(
+            registry.get_for_host("conn-1", "10.0.0.7"),
+            Some(("ops".to_string(), "s3cret".to_string()))
+        );
+        assert_eq!(registry.get_for_host("conn-1", "10.0.0.8"), None);
+        // Hosts omitted by older hosts keep the previous behaviour.
+        registry.store("conn-2", "ops", "s3cret", "vnc");
+        assert_eq!(
+            registry.get_for_host("conn-2", "anything"),
+            Some(("ops".to_string(), "s3cret".to_string()))
+        );
+    }
 
     #[test]
     fn store_round_trips_username_and_password() {

@@ -22,6 +22,10 @@ export interface DesktopClipboardOptions {
   /** i18n key shown once when the host denies clipboard reads. */
   accessDeniedNoticeKey?: string;
   deps?: () => ClipboardDeps;
+  /** Background host-clipboard polling. VNC disables it: some hosts surface a
+   *  native Paste permission bubble on every read; explicit Ctrl/Cmd+V still
+   *  reads on demand. Remote→host sync is unaffected. */
+  backgroundRead?: boolean;
   pollIntervalMs?: number;
   retryDelayMs?: number;
   denyRetryDelayMs?: number;
@@ -107,6 +111,7 @@ export function useDesktopClipboard(options: DesktopClipboardOptions): DesktopCl
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   const denyRetryDelayMs = options.denyRetryDelayMs ?? DEFAULT_DENY_RETRY_DELAY_MS;
+  const backgroundRead = options.backgroundRead ?? true;
 
   const lastError = ref("");
   const syncEnabled = ref(true);
@@ -358,16 +363,29 @@ export function useDesktopClipboard(options: DesktopClipboardOptions): DesktopCl
   }
 
   function tick() {
+    if (!backgroundRead) {
+      // Remote→host writes have their own pending retry; host reads stay off.
+      void flushPendingRemoteText();
+      return;
+    }
     if (!canPoll() || now() < pausedUntil) return;
     void syncNow();
   }
 
   function onWindowFocus() {
+    if (!backgroundRead) {
+      void flushPendingRemoteText();
+      return;
+    }
     void syncNow();
   }
 
   function onVisibilityChange() {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (!backgroundRead) {
+      void flushPendingRemoteText();
+      return;
+    }
     void syncNow();
   }
 

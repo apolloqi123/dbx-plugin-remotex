@@ -2,6 +2,7 @@
 //! RGBA 补丁帧（与 vnc/frame 同线制），以及 webview 重挂用的合成桌面。
 
 use super::limits::{MAX_DESKTOP_HEIGHT, MAX_DESKTOP_WIDTH};
+use crate::sessions::vnc::FRAME_HEADER_BYTES;
 
 /// The decoded engine pixel buffer is one u32 per pixel (0x00RRGGBB).
 pub(crate) const BYTES_PER_PIXEL: usize = 4;
@@ -208,6 +209,20 @@ impl RdpReplayFramebuffer {
         })
         .map_err(|error| error.replace("VNC", "RDP"))
     }
+}
+
+pub(crate) fn compress_frame(frame: Vec<u8>) -> Vec<u8> {
+    if frame.len() <= FRAME_HEADER_BYTES {
+        return frame;
+    }
+    let Some(compressed) = crate::sessions::vnc::zlib_compress(&frame[FRAME_HEADER_BYTES..]) else {
+        return frame;
+    };
+    let mut out = frame[..FRAME_HEADER_BYTES].to_vec();
+    out[36..40].copy_from_slice(&5u32.to_le_bytes()); // PIXEL_FORMAT_RGBA_ZLIB
+    out[40..44].copy_from_slice(&(compressed.len() as u32).to_le_bytes());
+    out.extend_from_slice(&compressed);
+    out
 }
 
 #[allow(clippy::too_many_arguments)]

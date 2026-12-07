@@ -14,6 +14,7 @@ function options() {
     dockerPaneOpen: ref(false),
     localUiMode: ref(false),
     isRdpConnection: ref(false),
+    isVncConnection: ref(false),
     connected: ref(true),
     metricsOpen: () => false,
     openMetrics: vi.fn(),
@@ -51,6 +52,21 @@ describe("workbench panels", () => {
     const input = options();
     input.isRdpConnection.value = true;
     const panels = useWorkbenchPanels(input);
+    panels.toggleDockerPane();
+    expect(input.dockerPaneOpen.value).toBe(false);
+  });
+
+  it("treats VNC like RDP: no right panel and no container split", () => {
+    const input = options();
+    input.isVncConnection.value = true;
+    const panels = useWorkbenchPanels(input);
+    panels.closeRightPanel();
+    input.sftpPaneOpen.value = false;
+    panels.openRightPanel("sftp");
+    expect(input.sftpPaneOpen.value).toBe(false);
+    panels.openRightPanel("metrics");
+    expect(input.sftpPaneOpen.value).toBe(false);
+    expect(input.openMetrics).not.toHaveBeenCalled();
     panels.toggleDockerPane();
     expect(input.dockerPaneOpen.value).toBe(false);
   });

@@ -48,6 +48,7 @@ type SidePanelShell = {
   /** 右侧栏整体开合（SFTP / 指标共用）。 */
   open: boolean;
   isRdpConnection: boolean;
+  isVncConnection: boolean;
   rightPanelView: "sftp" | "metrics";
   localUiMode: boolean;
   /** 终端拖入的高亮态（面板根 drag-active）。 */
@@ -155,7 +156,7 @@ defineExpose({ sftpPane });
 
 <template>
   <section
-    v-if="shell.open && !shell.isRdpConnection && !shell.localUiMode"
+    v-if="shell.open && !shell.isRdpConnection && !shell.isVncConnection && !shell.localUiMode"
     ref="sftpPane"
     class="sftp-pane right-panel"
     tabindex="-1"

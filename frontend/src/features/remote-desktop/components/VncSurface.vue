@@ -1,17 +1,20 @@
 <script setup lang="ts">
 // VNC 画布表面（nyaterm-parity P2 2d）：接收 App.vue 解码好的帧补丁做
-// putImageData 增量绘制（rAF 合帧），fit/stretch/actual 三种前端缩放，
+// putImageData 增量绘制（rAF 合帧），fit/cover/stretch/actual 四种前端缩放，
 // 键鼠事件经 keysym 映射后交给父组件发送（vnc/input）。状态覆盖层
 // （connecting/closed）由 App.vue 的 terminal-overlay 分支承担，本组件
 // 只负责活的桌面画面与输入采集。
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { decodeVncFramePatch, mapKeyboardEventToVncKeysym, pointerButtonMask, type VncFramePatch, type VncInputEvent } from "../lib/vncFrame";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { decodeVncFramePatches, mapKeyboardEventToVncKeysym, pointerButtonMask, type VncFramePatch, type VncInputEvent } from "../lib/vncFrame";
 import { isLocalOnlyShortcut, isMacPlatform, isMetaCode, isPasteShortcut, metaMapsToControl } from "../lib/remoteKeyboard";
 import { cursorFromPointer } from "../lib/remoteCursor";
+import { localKeyPan, localWheelAxes } from "../lib/vncScroll";
 import type { RdpPointerEvent } from "../lib/rdpFrame";
+import { coalesceRdpPatches } from "../lib/rdpFrame";
+import type { VncScaleMode } from "../lib/vncFrame";
 
 interface Props {
-  scaleMode: "fit" | "stretch" | "actual";
+  scaleMode: VncScaleMode;
 }
 const props = defineProps<Props>();
 const emit = defineEmits<{
@@ -35,6 +38,18 @@ const holderSize = ref<{ width: number; height: number }>({ width: 0, height: 0 
 const focused = ref(false);
 const cursorStyle = ref("");
 let resizeObserver: ResizeObserver | null = null;
+/** Panes below this are collapsed/transitional, not a real drawing area. */
+const MIN_HOLDER_MEASURE = 32;
+
+function measureHolder(): void {
+  const holder = holderRef.value;
+  if (!holder) return;
+  const rect = holder.getBoundingClientRect();
+  if (rect.width < MIN_HOLDER_MEASURE || rect.height < MIN_HOLDER_MEASURE) return;
+  if (Math.abs(rect.width - holderSize.value.width) < 1 && Math.abs(rect.height - holderSize.value.height) < 1) return;
+  holderSize.value = { width: rect.width, height: rect.height };
+  emit("container-resize", { width: rect.width, height: rect.height });
+}
 
 onMounted(() => {
   const holder = holderRef.value;
@@ -43,7 +58,7 @@ onMounted(() => {
   let lastHeight = 0;
   resizeObserver = new ResizeObserver((entries) => {
     const rect = entries[0]?.contentRect;
-    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    if (!rect || rect.width < MIN_HOLDER_MEASURE || rect.height < MIN_HOLDER_MEASURE) return;
     if (Math.abs(rect.width - lastWidth) < 1 && Math.abs(rect.height - lastHeight) < 1) return;
     lastWidth = rect.width;
     lastHeight = rect.height;
@@ -51,6 +66,11 @@ onMounted(() => {
     emit("container-resize", { width: rect.width, height: rect.height });
   });
   resizeObserver.observe(holder);
+  // Webview restore can mount the surface before the observer's first entry;
+  // measure once so fit/cover do not stay at the 0×0 initial value.
+  measureHolder();
+  window.addEventListener("focus", measureHolder);
+  document.addEventListener("visibilitychange", measureHolder);
 });
 
 // rAF 合帧队列：同一帧内的多个补丁一次绘制，避免高频 update 撕裂。
@@ -62,14 +82,38 @@ let lastSequence = -1;
 let reusableImage: { width: number; height: number; image: ImageData } | null = null;
 
 const scaleClass = computed(() => `vnc-scale-${props.scaleMode}`);
+// Switching fit/cover must re-measure: a stale holder size would leave cover
+// at the natural bitmap size (looks like 1:1 and never fills the pane).
+watch(
+  () => props.scaleMode,
+  () => {
+    void nextTick(measureHolder);
+  },
+);
 /** Fit mode fills the pane in both directions (up- and downscaling); the
  * explicit size keeps pointer mapping in sync because the canvas element
  * itself is the displayed bitmap, not a letterboxed box. */
 const fitCanvasStyle = computed(() => {
   if (props.scaleMode !== "fit" || !desktopSize.value) return undefined;
   const { width, height } = holderSize.value;
-  if (width <= 0 || height <= 0) return undefined;
+  // A collapsed/transitional holder measurement must not collapse the canvas
+  // to a few pixels; falling back to the natural bitmap + max-width keeps it
+  // visible until the pane settles.
+  if (width < MIN_HOLDER_MEASURE || height < MIN_HOLDER_MEASURE) return undefined;
   const scale = Math.min(width / desktopSize.value.width, height / desktopSize.value.height);
+  return {
+    width: `${Math.max(1, Math.round(desktopSize.value.width * scale))}px`,
+    height: `${Math.max(1, Math.round(desktopSize.value.height * scale))}px`,
+  };
+});
+/** Cover mode keeps the aspect ratio but zooms until both axes are covered;
+ * the overflowing axis scrolls. This is the useful fallback when the server
+ * refuses SetDesktopSize (macOS Screen Sharing) and fit would leave bars. */
+const coverCanvasStyle = computed(() => {
+  if (props.scaleMode !== "cover" || !desktopSize.value) return undefined;
+  const { width, height } = holderSize.value;
+  if (width < MIN_HOLDER_MEASURE || height < MIN_HOLDER_MEASURE) return undefined;
+  const scale = Math.max(width / desktopSize.value.width, height / desktopSize.value.height);
   return {
     width: `${Math.max(1, Math.round(desktopSize.value.width * scale))}px`,
     height: `${Math.max(1, Math.round(desktopSize.value.height * scale))}px`,
@@ -81,7 +125,7 @@ function scheduleDraw() {
   drawScheduled = true;
   requestAnimationFrame(() => {
     drawScheduled = false;
-    const queued = pendingPatches;
+    const queued = pendingPatches.length <= 256 ? coalesceRdpPatches(pendingPatches) : pendingPatches;
     pendingPatches = [];
     for (const patch of queued) drawPatch(patch);
   });
@@ -95,6 +139,10 @@ function drawPatch(patch: VncFramePatch) {
     canvas.height = patch.desktopHeight;
     desktopSize.value = { width: patch.desktopWidth, height: patch.desktopHeight };
     reusableImage = null;
+    // Late first frame after a webview restore: recover a missed observer size.
+    if (holderSize.value.width < MIN_HOLDER_MEASURE || holderSize.value.height < MIN_HOLDER_MEASURE) {
+      measureHolder();
+    }
   }
   const context = canvas.getContext("2d");
   if (!context) return;
@@ -116,16 +164,17 @@ function drawPatch(patch: VncFramePatch) {
 
 /** App.vue 帧通道入口：原始二进制帧在这里解码、乱序丢弃后入绘制队列。 */
 function acceptFrame(frame: Uint8Array): boolean {
-  let patch: VncFramePatch;
+  let patches: VncFramePatch[];
   try {
-    patch = decodeVncFramePatch(frame, { zeroCopy: true });
+    patches = decodeVncFramePatches(frame, { zeroCopy: true });
   } catch {
     // 非法帧直接丢弃（sidecar 侧同样的校验不该让坏帧走到这里）。
     return false;
   }
-  if (patch.sequence <= lastSequence) return false;
-  lastSequence = patch.sequence;
-  pendingPatches.push(patch);
+  const sequence = patches[0]?.sequence ?? -1;
+  if (sequence <= lastSequence) return false;
+  lastSequence = sequence;
+  for (const patch of patches) pendingPatches.push(patch);
   scheduleDraw();
   return true;
 }
@@ -223,9 +272,21 @@ function onContextMenu(event: MouseEvent) {
 }
 
 function onWheel(event: WheelEvent) {
-  event.preventDefault();
-  const wheelMask = event.deltaY < 0 ? 8 : event.deltaY > 0 ? 16 : 0;
+  // cover/actual 下画布可能超出视口：先让滚轮滚动本地容器，到达对应边缘后
+  // 再把滚轮转发给远端，避免“铺满窗口”后超出部分只能拖滚动条查看。
+  const holder = holderRef.value;
+  const shift = event.shiftKey && event.deltaX === 0;
+  const deltaY = shift ? 0 : event.deltaY;
+  const deltaX = shift ? event.deltaY : event.deltaX;
+  if (holder && (props.scaleMode === "cover" || props.scaleMode === "actual")) {
+    const axes = localWheelAxes(holder, deltaX, deltaY);
+    if (axes.x || axes.y) return;
+  }
+  // RFB buttons 4/5 scroll vertically, 6/7 horizontally.
+  const wheelMask =
+    deltaY < 0 ? 8 : deltaY > 0 ? 16 : deltaX < 0 ? 32 : deltaX > 0 ? 64 : 0;
   if (!wheelMask) return;
+  event.preventDefault();
   const point = desktopPoint(event);
   if (!point) return;
   // 滚轮是瞬时脉冲：按下 + 释放两个指针事件；保留当前按住的鼠标键，
@@ -246,6 +307,16 @@ function releaseAllKeys() {
   }
   pressedKeysyms.clear();
   pressedCodes.clear();
+}
+
+/** Alt 已经作为普通键转发给远端；本地平移抢走方向键时先补发 Alt 释放，
+ *  避免远端一直处于 Alt 按下状态（后续按键被当成组合键）。keyup 因
+ *  pressedCodes 已移除而不会再发一次。 */
+function releaseHeldAlt() {
+  for (const code of ["AltLeft", "AltRight"]) {
+    if (!pressedCodes.has(code)) continue;
+    emitMappedKey("Alt", code, false);
+  }
 }
 
 function emitMappedKey(key: string, code: string, pressed: boolean): boolean {
@@ -280,6 +351,20 @@ function onKeyDown(event: KeyboardEvent) {
     event.preventDefault();
     emit("paste-request");
     return;
+  }
+  // cover/actual 溢出时 Alt+方向键/翻页键先平移本地视口（普通方向键仍归远端，
+  // 避免抢走远端编辑器/终端的常规按键）。
+  const holder = holderRef.value;
+  if (holder && (props.scaleMode === "cover" || props.scaleMode === "actual")) {
+    const pan = localKeyPan(holder, event.key, event.altKey);
+    if (pan) {
+      event.preventDefault();
+      // Alt 已转发给远端：抢走方向键前先释放，避免远端菜单/组合键状态。
+      releaseHeldAlt();
+      holder.scrollLeft += pan.x;
+      holder.scrollTop += pan.y;
+      return;
+    }
   }
   // A remote file copy is invisible over RFB; probe the SSH-side X selection
   // while still forwarding the key (macOS maps Cmd → Control below).
@@ -330,6 +415,8 @@ onBeforeUnmount(() => {
   pendingPatches = [];
   resizeObserver?.disconnect();
   resizeObserver = null;
+  window.removeEventListener("focus", measureHolder);
+  document.removeEventListener("visibilitychange", measureHolder);
   releaseAllKeys();
 });
 </script>
@@ -340,7 +427,7 @@ onBeforeUnmount(() => {
       ref="canvasRef"
       class="vnc-canvas"
       tabindex="0"
-      :style="[fitCanvasStyle, cursorStyle ? { cursor: cursorStyle } : undefined]"
+      :style="[fitCanvasStyle, coverCanvasStyle, cursorStyle ? { cursor: cursorStyle } : undefined]"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
@@ -386,6 +473,19 @@ onBeforeUnmount(() => {
   max-width: 100%;
   max-height: 100%;
 }
+/* cover：等比放大到铺满视图，超出部分滚动查看（不变形）。 */
+.vnc-scale-cover {
+  justify-content: flex-start;
+  align-items: flex-start;
+  overflow: auto;
+}
+.vnc-scale-cover .vnc-canvas {
+  max-width: none;
+  max-height: none;
+  /* A flex item would otherwise shrink back to the pane on the overflow axis,
+     leaving black bars instead of a cover-sized canvas. */
+  flex: 0 0 auto;
+}
 /* stretch：铺满视图（不保比例）。 */
 .vnc-scale-stretch .vnc-canvas {
   width: 100%;
@@ -400,6 +500,7 @@ onBeforeUnmount(() => {
 .vnc-scale-actual .vnc-canvas {
   max-width: none;
   max-height: none;
+  flex: 0 0 auto;
   /* 1:1 显示在 Retina/HiDPI 上由设备像素放大，pixelated 保持像素锐利。 */
   image-rendering: pixelated;
 }

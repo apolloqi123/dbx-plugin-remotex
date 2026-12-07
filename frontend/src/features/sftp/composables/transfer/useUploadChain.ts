@@ -2,7 +2,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch, type Ref } from "vue";
 import { filesFromClipboard } from "../../../../shared/lib/clipboardFiles";
 import { displayPathToWire } from "../../lib/entries/sftpName";
 import { normalizeDropTargetDir, resolveDropTargetDir } from "../../../terminal/lib/behavior/terminalInteraction";
-import { runTransfers, summarizeBatchUpload } from "../../../transfers/lib/transferQueue";
+import { isTransferCancelledCause, runTransfers, summarizeBatchUpload } from "../../../transfers/lib/transferQueue";
 import { createFileBatchCard, type FileBatchCardState } from "../../../transfers/lib/fileBatch";
 import { X } from "@lucide/vue";
 import { rpcAvailable } from "../../../../shared/lib/rpc";
@@ -32,7 +32,7 @@ export function useUploadChain(options: {
   terminalDragActive: Ref<boolean>;
   sftpPaneOpen: Ref<boolean>;
   terminalTransferBusy: Ref<boolean>;
-  uploadSource: (name: string, size: number, readChunk: (offset: number, length: number) => Promise<Uint8Array>, resume?: { taskId: string; remotePath: string }, targetDir?: string, options?: { duplicatePreCheckedAbsent?: boolean; batchId?: string; displayName?: string; displayFolder?: boolean }) => Promise<boolean>;
+  uploadSource: (name: string, size: number, readChunk: (offset: number, length: number) => Promise<Uint8Array>, resume?: { taskId: string; remotePath: string }, targetDir?: string, options?: { duplicatePreCheckedAbsent?: boolean; batchId?: string; displayName?: string; displayFolder?: boolean; reserved?: Set<string>; forceAskDuplicates?: boolean; batchToken?: number }) => Promise<boolean>;
   /** 传输任务账本（issue #165）：批次字节进度按 batchId 聚合。 */
   transferTasks: Record<string, import("../../../transfers/lib/transferQueue").TransferTask>;
   loadTransferConcurrency: () => number;
@@ -78,8 +78,9 @@ export function useUploadChain(options: {
     resolveUploadDuplicate,
     resolveUploadDuplicateName,
     uploadWithDuplicatePolicy,
+    askFolderConflict,
     resetUploadDuplicateBatchDecision,
-  } = useUploadDuplicates({ uploadSource, currentPath, sudoUpload, joinRemote, session, transferDuplicateState });
+  } = useUploadDuplicates({ t, uploadSource, currentPath, sudoUpload, joinRemote, session, transferDuplicateState });
 
 const uploadInput = ref<HTMLInputElement>();
 // 文件夹行右键入口的落点：文件选择器是异步的，先把目标目录记下来，等
@@ -99,7 +100,11 @@ onBeforeUnmount(() => fileBatch.dispose());
 const fileBatchProgress = computed(() => {
   const batch = fileBatchCard.value;
   if (!batch) return undefined;
-  return summarizeBatchUpload(Object.values(transferTasks), batch.batchId, batch.filesTotal, batch.totalBytes);
+  const summary = summarizeBatchUpload(Object.values(transferTasks), batch.batchId, batch.filesTotal, batch.totalBytes);
+  // 账本只知道 cancelled（用户取消与客户端失败同态），失败数取编排器记账。
+  return batch.failed && batch.failed > summary.filesFailed
+    ? { ...summary, filesFailed: batch.failed }
+    : summary;
 });
 
 const dropUploadPrompt = ref<{ files: Array<{ name: string }> }>();
@@ -141,10 +146,8 @@ async function chooseUpload(targetDir?: string) {
   }
   try {
     const selection = await window.dbxPlugin.fileTransfer.pick({ multiple: true });
-    const uploaded = await uploadHandleFiles(selection.files, targetDir);
-    // 刷新已由 uploadHandleFiles 在成功后按实际落点完成（refreshAfterUpload/
-    // loadDirectory），这里不再重复整目录拉取。
-    if (uploaded) showNotice(t("uploaded", { count: uploaded }));
+    // 刷新与结果提示（含「N 个失败」）都由 uploadHandleFiles 统一给出。
+    await uploadHandleFiles(selection.files, targetDir);
   } catch (cause) {
     // 宿主文件桥失败（pick 或读盘，如 unknown plugin file handle，issue #83/#79）
     // 时不再直接终止：回退到 webview 原生文件选择（File API），上传仍可继续。
@@ -161,9 +164,14 @@ async function chooseUpload(targetDir?: string) {
  * 也弹既有覆盖/重命名询问。 */
 async function uploadHandleFiles(files: Array<{ handleId: string; name: string; size: number }>, targetDir?: string, options?: { forceAskDuplicates?: boolean }): Promise<number> {
   if (!rpcAvailable() || !window.dbxPlugin.fileTransfer || !files.length) return 0;
-  resetUploadDuplicateBatchDecision();
+  const batchToken = resetUploadDuplicateBatchDecision();
   const batchId = fileBatch.begin(files);
+  const reserved = new Set<string>();
   let uploaded = 0;
+  let failed = 0;
+  let skipped = 0;
+  let bridgeFailed = false;
+  let firstError: unknown;
   try {
     await runTransfers(files, batchTransferLimit(), {
       id: (file) => file.handleId,
@@ -172,27 +180,55 @@ async function uploadHandleFiles(files: Array<{ handleId: string; name: string; 
           const done = await uploadWithDuplicatePolicy(file.name, file.size, async (offset, length) => {
             const result = await window.dbxPlugin.fileTransfer!.read(file.handleId, offset, length);
             return window.dbxPlugin.decodeBase64(result.dataBase64);
-          }, targetDir, { batchId, forceAskDuplicates: options?.forceAskDuplicates });
+          }, targetDir, { batchId, forceAskDuplicates: options?.forceAskDuplicates, reserved, batchToken });
           if (done) uploaded += 1;
-        } catch (cause) {
-          // 桥接读盘错误转成可理解的提示；uploadSource 已补 upload-read-failed 代码，
-          // 终端拖入路径（同函数）的 showError 也会显示这条友好文案。
-          if (isHostBridgeReadFailure(cause)) {
-            const code = (cause as Error & { code?: unknown }).code;
-            throw Object.assign(new Error(t("uploadBridgeReadFailed", { name: file.name })), { code, cause });
+          else if (session.value?.sessionId) skipped += 1;
+          else {
+            // 会话在批中丢失：不能再记成“跳过”而静默消失。
+            failed += 1;
+            firstError ??= new Error(t("remoteFiles.sessionLost"));
           }
-          throw cause;
-        } finally {
-          await window.dbxPlugin.fileTransfer!.cancel(file.handleId).catch(() => undefined);
+        } catch (cause) {
+          // 用户取消保留调度器语义；其余单项失败只计数，剩余选择继续上传
+          //（旧实现整批中止，用户看到的就是「只传了一部分」）。
+          if (isTransferCancelledCause(cause)) throw cause;
+          // 桥读失败不在这里抛：runTransfers 的中途抛错会中止其他在途项。
+          // 整批结算后若一个都没成功，再交给上层回退原生选择器（issue #83/
+          // #79）；已有成功项则不回退，避免重复上传。
+          if (isHostBridgeReadFailure(cause)) bridgeFailed = true;
+          failed += 1;
+          // 桥接读盘错误转成可理解的提示；uploadSource 已补 upload-read-failed
+          // 代码，终端拖入路径（同函数）的提示也会显示这条友好文案。
+          const code = (cause as Error & { code?: unknown }).code;
+          firstError ??= isHostBridgeReadFailure(cause)
+            ? Object.assign(new Error(t("uploadBridgeReadFailed", { name: file.name })), { code, cause })
+            : cause;
         }
       },
     });
   } finally {
     // 批次收尾（issue #165）：成功、真实失败中止或重复弹窗放弃都走这里，
     // 卡片在保留窗口后清掉；批间重叠由 batchId 守卫（end 只收自己这批）。
+    fileBatch.markFailed(batchId, failed);
     fileBatch.end(batchId);
+    // 句柄统一在整批结束后回收：逐项 cancel 在宿主复用 handleId 时会打断
+    // 同批其他项的读取；按 id 去重只取消一次。
+    const transfer = window.dbxPlugin?.fileTransfer;
+    if (transfer) {
+      for (const handleId of new Set(files.map((file) => file.handleId))) {
+        await transfer.cancel(handleId).catch(() => undefined);
+      }
+    }
   }
+  // 全部失败且是桥读错误：等所有 worker 收口后回退原生选择器，避免中途
+  // 抛错打断同批其他项、也避免已成功项被重复上传。
+  if (bridgeFailed && uploaded === 0) throw firstError;
   if (uploaded) await refreshUploadedTarget(targetDir);
+  if (failed) showError(firstError);
+  const parts: string[] = [];
+  if (uploaded) parts.push(failed ? t("uploadBatch.partial", { count: uploaded, failed }) : t("uploaded", { count: uploaded }));
+  if (skipped) parts.push(t("uploadBatch.skipped", { count: skipped }));
+  if (parts.length) showNotice(parts.join(" "));
   return uploaded;
 }
 
@@ -212,31 +248,53 @@ function fallbackToNativeUploadPicker(targetDir?: string) {
 
 async function uploadLocalFiles(files: readonly File[], targetDir?: string, options?: { forceAskDuplicates?: boolean }) {
   openTransferPanel();
-  resetUploadDuplicateBatchDecision();
+  const batchToken = resetUploadDuplicateBatchDecision();
   // File 对象没有稳定 id：包一层带序号的 key 再交给调度器。
   const entries = files.map((file, index) => ({ file, key: `local-${index}` }));
   const batchId = fileBatch.begin(files);
+  const reserved = new Set<string>();
   let uploaded = 0;
+  let failed = 0;
+  let skipped = 0;
+  let firstError: unknown;
   try {
     await runTransfers(entries, batchTransferLimit(), {
       id: (entry) => entry.key,
       run: async (entry) => {
-        const done = await uploadWithDuplicatePolicy(
-          entry.file.name,
-          entry.file.size,
-          async (offset, length) => new Uint8Array(await entry.file.slice(offset, offset + length).arrayBuffer()),
-          targetDir,
-          { batchId, forceAskDuplicates: options?.forceAskDuplicates },
-        );
-        if (done) uploaded += 1;
+        try {
+          const done = await uploadWithDuplicatePolicy(
+            entry.file.name,
+            entry.file.size,
+            async (offset, length) => new Uint8Array(await entry.file.slice(offset, offset + length).arrayBuffer()),
+            targetDir,
+            { batchId, forceAskDuplicates: options?.forceAskDuplicates, reserved, batchToken },
+          );
+          if (done) uploaded += 1;
+          else if (session.value?.sessionId) skipped += 1;
+          else {
+            failed += 1;
+            firstError ??= new Error(t("remoteFiles.sessionLost"));
+          }
+        } catch (cause) {
+          // 用户取消保留调度器语义；单项失败不中止整批（否则一次失败会让
+          // 其余已选文件静默不上传）。
+          if (isTransferCancelledCause(cause)) throw cause;
+          failed += 1;
+          firstError ??= cause;
+        }
       },
     });
   } finally {
     // 批次收尾（issue #165）：编排结束即安排卡片清空，失败中止同帧收尾。
+    fileBatch.markFailed(batchId, failed);
     fileBatch.end(batchId);
   }
   if (uploaded) await refreshUploadedTarget(targetDir);
-  if (uploaded) showNotice(t("uploaded", { count: uploaded }));
+  if (failed) showError(firstError);
+  const parts: string[] = [];
+  if (uploaded) parts.push(failed ? t("uploadBatch.partial", { count: uploaded, failed }) : t("uploaded", { count: uploaded }));
+  if (skipped) parts.push(t("uploadBatch.skipped", { count: skipped }));
+  if (parts.length) showNotice(parts.join(" "));
 }
 
 // 文件夹上传（issue #78）：webkitdirectory 选择器/逐目录 ensure/归档车道
@@ -264,6 +322,7 @@ const {
   loadTransferDuplicatePolicy,
   batchTransferLimit,
   resolveUploadDuplicateName,
+  askFolderConflict,
   resetUploadDuplicateBatchDecision,
   refreshUploadedTarget,
 });

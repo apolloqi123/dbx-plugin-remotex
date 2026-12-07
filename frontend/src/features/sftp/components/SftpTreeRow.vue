@@ -2,6 +2,7 @@
 // 单行文件树（SftpTreePane 的呈现层）：只做行内 DOM 与交互事件的语义化上抛
 // （选中/展开/打开/右键/改名/键盘/详情卡/拖放），节点状态与虚拟窗口由父级
 // 维护。样式必须与行同处一个 scoped 块：父级 scoped CSS 到不了子组件内部。
+import { computed } from "vue";
 import {
   ChevronDown,
   ChevronRight,
@@ -14,6 +15,7 @@ import {
   TriangleAlert,
 } from "@lucide/vue";
 import type { SftpSanitizedEntry } from "../lib/entries/sftpEntries";
+import { rowModifiedText, rowModifiedTitle, rowPermissionsText, rowSizeText, rowSizeTitle } from "../lib/entries/sftpRowMeta";
 import type { SftpFileTreeNode } from "../lib/tree/sftpFileTree";
 
 const props = defineProps<{
@@ -29,6 +31,8 @@ const props = defineProps<{
   renameValue: string;
   renameSubmitting: boolean;
   t: (key: string, values?: Record<string, string | number>) => string;
+  /** 行尾修改时间的 locale（缺省跟随系统）。 */
+  locale?: string;
 }>();
 
 const emit = defineEmits<{
@@ -48,6 +52,28 @@ const emit = defineEmits<{
   (event: "row-drag-leave", node: SftpFileTreeNode, dragEvent: DragEvent): void;
   (event: "row-drop", node: SftpFileTreeNode, dragEvent: DragEvent): void;
 }>();
+
+// 行尾元信息：根节点（"/"）不显示，其余行右对齐展示大小/修改时间/权限码。
+const showMeta = computed(() => props.name !== "/");
+const sizeText = computed(() => rowSizeText(props.row.node.entry));
+const sizeTitle = computed(() => rowSizeTitle(props.row.node.entry));
+const modifiedText = computed(() => rowModifiedText(props.row.node.entry.modifiedAt, props.locale ?? ""));
+const modifiedTitle = computed(() => rowModifiedTitle(props.row.node.entry.modifiedAt, props.locale ?? ""));
+const permissionsText = computed(() => rowPermissionsText(props.row.node.entry));
+// 视觉上是次要信息，但辅助技术仍应能读到（行内元信息标了 aria-hidden）。
+const rowLabel = computed(() => {
+  const parts = [props.name];
+  if (props.row.node.kind === "symlink") parts.push(props.t("sftpDetails.symlink"));
+  if (props.row.node.entry.lossy) parts.push(props.t("sftpName.lossyTitle"));
+  if (showMeta.value) {
+    parts.push(
+      `${props.t("sftpDetails.size")} ${sizeText.value}`,
+      `${props.t("sftpDetails.modified")} ${modifiedText.value}`,
+      `${props.t("sftpDetails.permissions")} ${permissionsText.value}`,
+    );
+  }
+  return parts.join(", ");
+});
 
 function onRowClick(event: MouseEvent) {
   // 双击的第二次 click（detail > 1）忽略：首击已选中/展开，dblclick 只
@@ -103,6 +129,7 @@ function onDrop(event: DragEvent) {
     :aria-level="row.depth + 1"
     :aria-expanded="row.node.kind === 'directory' ? (row.node.expanded ? 'true' : 'false') : undefined"
     :aria-selected="selected ? 'true' : 'false'"
+    :aria-label="rowLabel"
     :data-tree-index="row.index"
     :tabindex="tabIndex"
     :style="{ paddingLeft: `${8 + row.depth * 14}px` }"
@@ -157,6 +184,11 @@ function onDrop(event: DragEvent) {
       class="sftp-lossy-icon"
       :title="t('sftpName.lossyTitle')"
     />
+    <span v-if="showMeta" class="sftp-tree-meta" aria-hidden="true">
+      <span class="sftp-tree-size" :title="sizeTitle">{{ sizeText }}</span>
+      <span class="sftp-tree-modified" :title="modifiedTitle">{{ modifiedText }}</span>
+      <span class="sftp-tree-perms">{{ permissionsText }}</span>
+    </span>
     <button
       type="button"
       class="sftp-tree-info"
@@ -223,6 +255,64 @@ function onDrop(event: DragEvent) {
 .sftp-tree-name {
   min-width: 0;
   flex: 1 1 auto;
+}
+
+/* 行尾元信息：小字 + 低对比度，右对齐；列宽用 min-width 保持跨行对齐，
+   数字用 tabular-nums 防止跳动。窄面板按容器宽度逐级隐藏权限码/时间。 */
+.sftp-tree-meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  gap: 6px;
+  min-width: 0;
+  padding-left: 6px;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  opacity: 0.72;
+  white-space: nowrap;
+}
+
+.sftp-tree-row.is-selected .sftp-tree-meta,
+.sftp-tree-row.is-current .sftp-tree-meta {
+  /* 选中/当前行底色更深：改 inherit 保持可读，仍用低不透明度维持次要层级。 */
+  color: inherit;
+  opacity: 0.62;
+}
+
+.sftp-tree-meta > span {
+  flex: 0 0 auto;
+  text-align: right;
+}
+
+.sftp-tree-size {
+  min-width: 42px;
+}
+
+.sftp-tree-modified {
+  min-width: 52px;
+}
+
+.sftp-tree-perms {
+  min-width: 26px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  letter-spacing: 0.02em;
+}
+
+/* 面板默认是四分之一宽度：先收权限码、再收时间，给文件名留出可读宽度；
+   面板拖宽后三项同时显示。 */
+@container (max-width: 300px) {
+  .sftp-tree-perms {
+    display: none;
+  }
+}
+
+@container (max-width: 230px) {
+  .sftp-tree-modified {
+    display: none;
+  }
 }
 
 /* 行尾 Info：默认隐藏，只对「当前目录行 / 鼠标悬停行 / 键盘焦点行」显示，

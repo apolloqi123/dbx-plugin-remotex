@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { zlibSync } from "fflate";
 import {
   buildVncCompositionKeyEvents,
+  checkBatchInflateBudget,
+  MAX_BATCH_INFLATE_BYTES,
   decodeVncFramePatch,
+  decodeVncFramePatches,
   mapKeyboardEventToVncKeysym,
   pointerButtonMask,
   unicodeCodePointToVncKeysym,
@@ -145,6 +149,156 @@ describe("keysym mapping", () => {
       { kind: "key", keysym: 0x01004e2d, pressed: true },
       { kind: "key", keysym: 0x01004e2d, pressed: false },
     ]);
+  });
+});
+
+describe("decodeVncFramePatch compressed", () => {
+  it("inflates a zlib single patch and a compressed batch rect", () => {
+    const raw = new Uint8Array([1, 2, 3, 255]);
+    const compressed = zlibSync(raw);
+    const single = new Uint8Array(44 + compressed.length);
+    const sv = new DataView(single.buffer);
+    sv.setBigUint64(0, 1n, true);
+    sv.setUint32(8, 4, true);
+    sv.setUint32(12, 4, true);
+    sv.setUint32(24, 1, true);
+    sv.setUint32(28, 1, true);
+    sv.setUint32(32, 4, true);
+    sv.setUint32(36, 5, true);
+    sv.setUint32(40, compressed.length, true);
+    single.set(compressed, 44);
+    expect(Array.from(decodeVncFramePatch(single).payload)).toEqual(Array.from(raw));
+
+    const batch = new Uint8Array(44 + 24 + compressed.length);
+    const bv = new DataView(batch.buffer);
+    bv.setBigUint64(0, 2n, true);
+    bv.setUint32(8, 4, true);
+    bv.setUint32(12, 4, true);
+    bv.setUint32(36, 3, true);
+    bv.setUint32(40, 1, true);
+    bv.setUint32(44, 0, true);
+    bv.setUint32(48, 0, true);
+    bv.setUint32(52, 1, true);
+    bv.setUint32(56, 1, true);
+    bv.setUint32(60, 4, true);
+    bv.setUint32(64, (compressed.length | 0x80000000) >>> 0, true);
+    batch.set(compressed, 68);
+    expect(Array.from(decodeVncFramePatches(batch)[0].payload)).toEqual(Array.from(raw));
+  });
+
+  it("rejects a stream that inflates past the declared rect size", () => {
+    // Two pixels declared (8 bytes needed) but the stream expands to 16 bytes.
+    const compressed = zlibSync(new Uint8Array(16));
+    const frame = new Uint8Array(44 + compressed.length);
+    const view = new DataView(frame.buffer);
+    view.setBigUint64(0, 3n, true);
+    view.setUint32(8, 4, true);
+    view.setUint32(12, 4, true);
+    view.setUint32(24, 2, true);
+    view.setUint32(28, 1, true);
+    view.setUint32(32, 8, true);
+    view.setUint32(36, 5, true);
+    view.setUint32(40, compressed.length, true);
+    frame.set(compressed, 44);
+    expect(() => decodeVncFramePatch(frame)).toThrow(/size mismatch/);
+  });
+
+  it("rejects a truncated compressed stream", () => {
+    const compressed = zlibSync(new Uint8Array(8));
+    const frame = new Uint8Array(44 + compressed.length);
+    const view = new DataView(frame.buffer);
+    view.setBigUint64(0, 4n, true);
+    view.setUint32(8, 4, true);
+    view.setUint32(12, 4, true);
+    view.setUint32(24, 2, true);
+    view.setUint32(28, 1, true);
+    view.setUint32(32, 16, true); // declares 16 bytes, stream has 8
+    view.setUint32(36, 5, true);
+    view.setUint32(40, compressed.length, true);
+    frame.set(compressed, 44);
+    expect(() => decodeVncFramePatch(frame)).toThrow(/size mismatch/);
+  });
+
+  it("rejects a rect whose declared size exceeds the per-patch cap", () => {
+    const compressed = zlibSync(new Uint8Array(8));
+    const frame = new Uint8Array(44 + compressed.length);
+    const view = new DataView(frame.buffer);
+    view.setBigUint64(0, 5n, true);
+    view.setUint32(8, 4096, true);
+    view.setUint32(12, 4097, true);
+    view.setUint32(24, 4096, true);
+    view.setUint32(28, 4097, true);
+    view.setUint32(32, 16384, true); // 4096 × 4097 × 4 > 64 MiB
+    view.setUint32(36, 5, true);
+    view.setUint32(40, compressed.length, true);
+    frame.set(compressed, 44);
+    expect(() => decodeVncFramePatch(frame)).toThrow(/inflate cap/);
+  });
+});
+
+describe("checkBatchInflateBudget", () => {
+  it("allows the batch up to 128 MiB and rejects the next rect", () => {
+    const cap = MAX_BATCH_INFLATE_BYTES;
+    expect(() => checkBatchInflateBudget(cap - 4, 4)).not.toThrow();
+    expect(() => checkBatchInflateBudget(cap, 1)).toThrow(/batch inflate cap/);
+  });
+});
+
+describe("decodeVncFramePatches (batch)", () => {
+  function encodeBatch(sequence: number, desktop: number, rects: Array<{ x: number; y: number; width: number; height: number; payload: Uint8Array }>): Uint8Array {
+    const strideOf = (rect: { width: number }) => rect.width * 4;
+    const total = rects.reduce((sum, rect) => sum + 24 + rect.payload.length, 0);
+    const frame = new Uint8Array(44 + total);
+    const view = new DataView(frame.buffer);
+    view.setBigUint64(0, BigInt(sequence), true);
+    view.setUint32(8, desktop, true);
+    view.setUint32(12, desktop, true);
+    view.setUint32(24, desktop, true);
+    view.setUint32(28, desktop, true);
+    view.setUint32(36, 3, true); // batch marker
+    view.setUint32(40, rects.length, true);
+    let offset = 44;
+    for (const rect of rects) {
+      view.setUint32(offset, rect.x, true);
+      view.setUint32(offset + 4, rect.y, true);
+      view.setUint32(offset + 8, rect.width, true);
+      view.setUint32(offset + 12, rect.height, true);
+      view.setUint32(offset + 16, strideOf(rect), true);
+      view.setUint32(offset + 20, rect.payload.length, true);
+      offset += 24;
+      frame.set(rect.payload, offset);
+      offset += rect.payload.length;
+    }
+    return frame;
+  }
+
+  it("decodes every rect with the shared sequence and desktop size", () => {
+    const first = new Uint8Array([1, 1, 1, 255]);
+    const second = new Uint8Array([2, 2, 2, 255, 3, 3, 3, 255]);
+    const frame = encodeBatch(11, 32, [
+      { x: 0, y: 0, width: 1, height: 1, payload: first },
+      { x: 4, y: 4, width: 1, height: 2, payload: second },
+    ]);
+    const patches = decodeVncFramePatches(frame);
+    expect(patches).toHaveLength(2);
+    expect(patches[0]).toMatchObject({ sequence: 11, desktopWidth: 32, desktopHeight: 32, x: 0, y: 0, width: 1, height: 1, stride: 4 });
+    expect(Array.from(patches[0].payload)).toEqual(Array.from(first));
+    expect(patches[1]).toMatchObject({ x: 4, y: 4, width: 1, height: 2, stride: 4 });
+    expect(Array.from(patches[1].payload)).toEqual(Array.from(second));
+  });
+
+  it("keeps decoding single-patch frames", () => {
+    const frame = encodePatch({ sequence: 3, desktopWidth: 8, desktopHeight: 8, x: 1, y: 1, width: 2, height: 2, stride: 8 });
+    const patches = decodeVncFramePatches(frame);
+    expect(patches).toHaveLength(1);
+    expect(patches[0].sequence).toBe(3);
+  });
+
+  it("rejects truncated or out-of-bounds batch rects", () => {
+    const good = encodeBatch(1, 8, [{ x: 0, y: 0, width: 1, height: 1, payload: new Uint8Array(4) }]);
+    expect(() => decodeVncFramePatches(good.subarray(0, good.length - 1))).toThrow();
+    const bad = encodeBatch(1, 8, [{ x: 7, y: 0, width: 2, height: 1, payload: new Uint8Array(8) }]);
+    expect(() => decodeVncFramePatches(bad)).toThrow();
   });
 });
 

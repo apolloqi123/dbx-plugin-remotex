@@ -94,6 +94,9 @@ describe("folderArchive", () => {
     expect(folderArchiveName([{ relativePath: "proj/src/a.ts" }])).toBe("proj.tar");
     expect(folderArchiveName([{ relativePath: "  spaced/x" }])).toBe("spaced.tar");
     expect(folderArchiveName([])).toBe("folder.tar");
+    // 首个成员是裸文件时按后续带目录段的根命名，避免 `readme.md.tar`。
+    expect(folderArchiveName([{ relativePath: "readme.md" }])).toBe("folder.tar");
+    expect(folderArchiveName([{ relativePath: "readme.md" }, { relativePath: "proj/a.ts" }])).toBe("proj.tar");
   });
 
   it("round-trips a small folder through the streamed tar", async () => {

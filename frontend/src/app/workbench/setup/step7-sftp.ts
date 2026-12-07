@@ -36,7 +36,7 @@ export function installWorkbenchSftp(deps: Deps) {
   applyChosenDirAsDefault, askDownloadTarget, batchDeleteOpen, batchDeleteSubmitting, batchProgress, canWrite,
   cancelledTransferTasks, commandHistory, commandHistoryBackup, commandHistoryIndex, commandHistoryTimes, commandRunning,
   connected, connectionId, copyTextToClipboard, currentPath, deleteSubmitting, deleteTarget,
-  dockerPaneOpen, dockerSplitRatio, downloadChunkWaiters, entries, fileMenu, isRdpConnection,
+  dockerPaneOpen, dockerSplitRatio, downloadChunkWaiters, entries, fileMenu, isRdpConnection, isVncConnection,
   lastClickedUri, listSftpDirectory, loadDirectory, loadDownloadDir, loadDownloadUseDefaultDir, loadSftpCompatMode, loadTransferConcurrency,
   loadTransferDuplicatePolicy, loadTransferMaxActive, localCanSave, localDownloadDir, localUiMode, mkdirTargetDir,
   openNewFileDialog, paneContainer, workbenchSplitRef, paneLayout, paneOrder, pasteBusy, persistCommandHistory,
@@ -96,7 +96,7 @@ export function installWorkbenchSftp(deps: Deps) {
     toggleDockerPane,
     closeDockerPane,
   } = useWorkbenchPanels({
-    paneOrder, sftpPaneOpen, rightPanelView, dockerPaneOpen, localUiMode, isRdpConnection, connected,
+    paneOrder, sftpPaneOpen, rightPanelView, dockerPaneOpen, localUiMode, isRdpConnection, isVncConnection, connected,
     metricsOpen: () => late.metricsOpen.value,
     openMetrics: () => late.openMetrics(),
     closeMetrics: () => late.closeMetrics(),

@@ -11,13 +11,13 @@ import {
   buildRdpKeyDownEvent,
   buildRdpKeyUpEvent,
   coalesceRdpPatches,
-  decodeRdpFramePatch,
   mapDomButtonToRdpButton,
   RDP_DRAW_MIN_INTERVAL_MS,
   type RdpFramePatch,
   type RdpInputEvent,
   type RdpPointerEvent,
 } from "../lib/rdpFrame";
+import { decodeVncFramePatches } from "../lib/vncFrame";
 import { isLocalOnlyShortcut, isMacPlatform, isMetaCode, isPasteShortcut, metaMapsToControl } from "../lib/remoteKeyboard";
 import { cursorFromPointer } from "../lib/remoteCursor";
 
@@ -49,6 +49,17 @@ const holderSize = ref<{ width: number; height: number }>({ width: 0, height: 0 
 const focused = ref(false);
 const cursorStyle = ref("");
 let resizeObserver: ResizeObserver | null = null;
+const MIN_HOLDER_MEASURE = 32;
+
+function measureHolder(): void {
+  const holder = holderRef.value;
+  if (!holder) return;
+  const rect = holder.getBoundingClientRect();
+  if (rect.width < MIN_HOLDER_MEASURE || rect.height < MIN_HOLDER_MEASURE) return;
+  if (Math.abs(rect.width - holderSize.value.width) < 1 && Math.abs(rect.height - holderSize.value.height) < 1) return;
+  holderSize.value = { width: rect.width, height: rect.height };
+  emit("container-resize", { width: rect.width, height: rect.height });
+}
 
 onMounted(() => {
   const holder = holderRef.value;
@@ -57,7 +68,7 @@ onMounted(() => {
   let lastHeight = 0;
   resizeObserver = new ResizeObserver((entries) => {
     const rect = entries[0]?.contentRect;
-    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    if (!rect || rect.width < MIN_HOLDER_MEASURE || rect.height < MIN_HOLDER_MEASURE) return;
     if (Math.abs(rect.width - lastWidth) < 1 && Math.abs(rect.height - lastHeight) < 1) return;
     lastWidth = rect.width;
     lastHeight = rect.height;
@@ -65,6 +76,9 @@ onMounted(() => {
     emit("container-resize", { width: rect.width, height: rect.height });
   });
   resizeObserver.observe(holder);
+  measureHolder();
+  window.addEventListener("focus", measureHolder);
+  document.addEventListener("visibilitychange", measureHolder);
 });
 
 const scaleClass = computed(() => `vnc-scale-${props.scaleMode}`);
@@ -73,7 +87,7 @@ const scaleClass = computed(() => `vnc-scale-${props.scaleMode}`);
 const fitCanvasStyle = computed(() => {
   if (props.scaleMode !== "fit" || !desktopSize.value) return undefined;
   const { width, height } = holderSize.value;
-  if (width <= 0 || height <= 0) return undefined;
+  if (width < MIN_HOLDER_MEASURE || height < MIN_HOLDER_MEASURE) return undefined;
   const scale = Math.min(width / desktopSize.value.width, height / desktopSize.value.height);
   return {
     width: `${Math.max(1, Math.round(desktopSize.value.width * scale))}px`,
@@ -148,6 +162,7 @@ function drawPatch(patch: RdpFramePatch) {
     // 画布重设尺寸即清空 ImageData 缓存（尺寸绑定已失效）。
     reusableImage = null;
     emit("desktop-size", { ...desktopSize.value });
+    if (holderSize.value.width < MIN_HOLDER_MEASURE || holderSize.value.height < MIN_HOLDER_MEASURE) measureHolder();
   }
   const context = canvas.getContext("2d");
   if (!context) return;
@@ -174,18 +189,19 @@ function drawPatch(patch: RdpFramePatch) {
 /** App.vue 帧通道入口：原始二进制帧在这里解码、乱序丢弃后入绘制队列。 */
 function acceptFrame(frame: Uint8Array): boolean {
   const decodeStart = performance.now();
-  let patch: RdpFramePatch;
+  let patches: RdpFramePatch[];
   try {
-    patch = decodeRdpFramePatch(frame);
+    patches = decodeVncFramePatches(frame, { zeroCopy: true });
   } catch {
     // 非法帧直接丢弃（sidecar 侧同样的校验不该让坏帧走到这里）。
     return false;
   }
   perf.decodeUs += performance.now() - decodeStart;
-  if (patch.sequence <= lastSequence) return false;
-  lastSequence = patch.sequence;
-  perf.received += 1;
-  pendingPatches.push(patch);
+  const sequence = patches[0]?.sequence ?? -1;
+  if (sequence <= lastSequence) return false;
+  lastSequence = sequence;
+  perf.received += patches.length;
+  for (const patch of patches) pendingPatches.push(patch);
   scheduleDraw();
   return true;
 }
@@ -396,6 +412,8 @@ onBeforeUnmount(() => {
   pressedCodes.clear();
   resizeObserver?.disconnect();
   resizeObserver = null;
+  window.removeEventListener("focus", measureHolder);
+  document.removeEventListener("visibilitychange", measureHolder);
 });
 </script>
 

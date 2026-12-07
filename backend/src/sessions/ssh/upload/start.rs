@@ -76,21 +76,27 @@ impl SshRuntime {
                 .next()
                 .unwrap_or("upload")
                 .to_string();
-            emitter
-                .event(
-                    "sftp/transfer/progress",
-                    upload_progress_payload(
-                        &task_id,
-                        &session_id,
-                        Some(&file_name),
-                        resume_offset,
-                        size,
-                        UploadPhase::Staging,
-                        "running",
-                        compression,
-                    ),
-                )
-                .map_err(plugin_error)?;
+            let emitted = emitter.event(
+                "sftp/transfer/progress",
+                upload_progress_payload(
+                    &task_id,
+                    &session_id,
+                    Some(&file_name),
+                    resume_offset,
+                    size,
+                    UploadPhase::Staging,
+                    "running",
+                    compression,
+                ),
+            );
+            if let Err(error) = emitted {
+                // spool/meta 保留供重试，但 registry 项必须摘掉，否则会一直占
+                // 着 active-transfer 配额。
+                if let Ok(mut uploads) = self.uploads.lock() {
+                    uploads.remove(&task_id);
+                }
+                return Err(plugin_error(error));
+            }
             let connection_id = self.session_connection_id(&session_id).await;
             self.record_transfer_start(
                 &task_id,
@@ -114,44 +120,61 @@ impl SshRuntime {
         // Sidecar meta: lets `sftp/transfer/resumable` and a later resume
         // validate the file identity (remote path + size) without trusting
         // caller-supplied values.
-        write_upload_meta(
-            &self.transfer_dir.join(format!("upload-{task_id}.json")),
-            &json!({ "remotePath": remote_path, "size": size }),
-        )?;
-        self.uploads
-            .lock()
-            .map_err(|_| "Upload registry is poisoned".to_string())?
-            .insert(
-                task_id.clone(),
-                UploadState {
-                    session_id: session_id.clone(),
-                    remote_path: remote_path.clone(),
-                    expected_size: size,
-                    received: 0,
-                    local_path,
-                    file,
-                    progress_throttle:
-                        crate::features::transfer::progress::ProgressThrottle::default(),
-                    compression,
-                    sudo_lane,
-                },
-            );
+        // Meta/registry 任一步失败都要回收 spool + meta：调用方（批量上传）
+        // 现在会继续下一个文件，残留会占住 active-transfer 配额直至客户端
+        // 取消或任务超时。
+        let registered = (|| -> Result<(), String> {
+            write_upload_meta(
+                &self.transfer_dir.join(format!("upload-{task_id}.json")),
+                &json!({ "remotePath": remote_path, "size": size }),
+            )?;
+            self.uploads
+                .lock()
+                .map_err(|_| "Upload registry is poisoned".to_string())?
+                .insert(
+                    task_id.clone(),
+                    UploadState {
+                        session_id: session_id.clone(),
+                        remote_path: remote_path.clone(),
+                        expected_size: size,
+                        received: 0,
+                        local_path: local_path.clone(),
+                        file,
+                        progress_throttle:
+                            crate::features::transfer::progress::ProgressThrottle::default(),
+                        compression,
+                        sudo_lane,
+                    },
+                );
+            Ok(())
+        })();
+        if let Err(error) = registered {
+            let _ = std::fs::remove_file(&local_path);
+            remove_upload_meta(&self.transfer_dir, &task_id);
+            return Err(error);
+        }
         let file_name = remote_path.rsplit('/').next().unwrap_or("upload");
-        emitter
-            .event(
-                "sftp/transfer/progress",
-                upload_progress_payload(
-                    &task_id,
-                    &session_id,
-                    Some(file_name),
-                    0,
-                    size,
-                    UploadPhase::Staging,
-                    "queued",
-                    compression,
-                ),
-            )
-            .map_err(plugin_error)?;
+        let emitted = emitter.event(
+            "sftp/transfer/progress",
+            upload_progress_payload(
+                &task_id,
+                &session_id,
+                Some(file_name),
+                0,
+                size,
+                UploadPhase::Staging,
+                "queued",
+                compression,
+            ),
+        );
+        if let Err(error) = emitted {
+            if let Ok(mut uploads) = self.uploads.lock() {
+                uploads.remove(&task_id);
+            }
+            let _ = std::fs::remove_file(&local_path);
+            remove_upload_meta(&self.transfer_dir, &task_id);
+            return Err(plugin_error(error));
+        }
         let connection_id = self.session_connection_id(&session_id).await;
         self.record_transfer_start(
             &task_id,

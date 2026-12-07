@@ -65,6 +65,8 @@ export function usePluginEvents(options: {
   /** Remote clipboard arrived (host write is attempted here); the VNC session
    *  uses it to suppress echoing the same text back to the remote. */
   onVncClipboard?: (text: string) => void;
+  /** sidecar `vnc/desktop/resize` outcome: capability probe + failure reason. */
+  onVncResizeResult?: (params: Record<string, unknown>) => void;
   serialSession: Ref<{ sessionId: string; port: string; baudRate: number } | null>;
   markSerialClosed: (error: string | null) => void;
   serialUpload: Ref<SerialUploadUiState>;
@@ -117,6 +119,7 @@ export function usePluginEvents(options: {
     vncSurface,
     markVncClosed,
     onVncClipboard,
+    onVncResizeResult,
     serialSession,
     markSerialClosed,
     serialUpload,
@@ -258,6 +261,12 @@ export function usePluginEvents(options: {
       // The VNC session owns the host write (and the poller's echo suppression/
       // focus gating); this dispatcher only forwards the text.
       if (text) onVncClipboard?.(text);
+      return;
+    }
+    // SetDesktopSize outcome (capability probe): false stops auto renegotiation
+    // and switches the resolution menu to an explanatory hint.
+    if (event.method === "vnc/desktop/resize" && event.params.sessionId === vncSession.value?.sessionId) {
+      onVncResizeResult?.(event.params as Record<string, unknown>);
       return;
     }
     // RDP 生命周期（RDP-3 前端）：connecting → connected → (reconnecting →)

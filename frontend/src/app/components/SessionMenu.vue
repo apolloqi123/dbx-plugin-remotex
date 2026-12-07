@@ -14,6 +14,7 @@ const props = defineProps<{
   connected: boolean;
   localUiMode: boolean;
   isRdpConnection: boolean;
+  isVncConnection: boolean;
   isRdpMode: boolean;
   isVncMode: boolean;
   isSerialMode: boolean;
@@ -79,9 +80,9 @@ const {
       <PopoverContent class="popover session-menu-popover" :class="{ 'session-menu-shell': sessionMenuShellOpen || sessionMenuShellPickOpen }" align="start" :side-offset="5">
         <template v-if="!sessionMenuShellOpen && !sessionMenuShellPickOpen">
           <h3>{{ t("sessionMenu.title") }}</h3>
-          <button v-if="!localUiMode && !isRdpConnection" class="session-menu-item" :disabled="!connectionId" @click="sessionMenuOpen = false; openNewSessionTab();"><SquarePlus />{{ t("newSessionTab") }}</button>
-          <button v-if="!localUiMode && !isRdpConnection" class="session-menu-item" :disabled="!connectionId || !connected" @click="sessionMenuOpen = false; openCopiedSessionTab();"><Copy />{{ t("copySessionTab") }}</button>
-          <button v-if="!localUiMode && !isRdpConnection" class="session-menu-item" :disabled="!connectionId || !connected" @click="sessionMenuOpen = false; openCommandSessionTab();"><TerminalIcon />{{ t("spawnSessionTab") }}</button>
+          <button v-if="!localUiMode && !isRdpConnection && !isVncConnection" class="session-menu-item" :disabled="!connectionId" @click="sessionMenuOpen = false; openNewSessionTab();"><SquarePlus />{{ t("newSessionTab") }}</button>
+          <button v-if="!localUiMode && !isRdpConnection && !isVncConnection" class="session-menu-item" :disabled="!connectionId || !connected" @click="sessionMenuOpen = false; openCopiedSessionTab();"><Copy />{{ t("copySessionTab") }}</button>
+          <button v-if="!localUiMode && !isRdpConnection && !isVncConnection" class="session-menu-item" :disabled="!connectionId || !connected" @click="sessionMenuOpen = false; openCommandSessionTab();"><TerminalIcon />{{ t("spawnSessionTab") }}</button>
           <template v-if="!localUiMode"><hr class="session-menu-separator" /></template>
           <!-- 本地终端：sidecar 所在机器的登录 shell。与 SSH 会话互斥展示，
                已连接时经确认先关 SSH；退出态由终端覆盖层提供重开出口。

@@ -29,6 +29,30 @@ describe("SftpTreePane", () => {
     expect(rows[1].find(".sftp-tree-file-icon").exists()).toBe(true);
   });
 
+  it("renders compact size / mtime / permission meta at the row end", () => {
+    const directory = makeNode("/photos", "directory", {
+      entry: { ...makeEntry("/photos", "directory"), size: 4096, modifiedAt: 1_700_000_000, permissions: "0755" },
+    });
+    const file = makeNode("/data.bin", "file", {
+      entry: { ...makeEntry("/data.bin", "file"), size: 1536, modifiedAt: 1_700_000_000, permissions: "0644" },
+    });
+    const root = makeNode("/", "directory", { expanded: true });
+    const wrapper = mountPane([row(root), row(directory), row(file)]);
+
+    const metas = wrapper.findAll(".sftp-tree-meta");
+    // 根节点（"/"）不显示元信息；其余每行一组。
+    expect(metas).toHaveLength(2);
+    expect(metas[0].find(".sftp-tree-size").text()).toBe("—");
+    expect(metas[0].find(".sftp-tree-perms").text()).toBe("0755");
+    expect(metas[1].find(".sftp-tree-size").text()).toBe("1.5 KiB");
+    expect(metas[1].find(".sftp-tree-size").attributes("title")).toBe("1536 B");
+    expect(metas[1].find(".sftp-tree-perms").text()).toBe("0644");
+    expect(metas[1].find(".sftp-tree-modified").text()).not.toBe("—");
+    // 元信息在行内位于文件名之后、Info 按钮之前（右对齐布局）。
+    const rowEl = wrapper.findAll(".sftp-tree-row")[2];
+    expect(rowEl.element.lastElementChild?.classList.contains("sftp-tree-info")).toBe(true);
+  });
+
   it("renders a link icon for symlinks and a lossy warning", () => {
     const link = makeNode("/shortcut", "symlink", { entry: { ...makeEntry("/shortcut", "symlink", true) } });
     const wrapper = mountPane([row(link)]);
