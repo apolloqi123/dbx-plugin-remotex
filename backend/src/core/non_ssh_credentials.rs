@@ -55,7 +55,7 @@ impl NonSshCredentials {
         self.store_with_host(connection_id, "", username, password, protocol);
     }
 
-    /// Same as [`store`], additionally remembering the connection host so
+    /// Same as `store`, additionally remembering the connection host so
     /// protocol start merges can reject stale credentials after a host edit.
     pub fn store_with_host(
         &self,
