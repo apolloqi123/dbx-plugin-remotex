@@ -147,11 +147,13 @@
 
 ## MCP
 
-### `dbx_call_plugin_tool` 找不到工具
+### `dbx_plugin_call` 找不到工具
 
-- 先调用 `dbx_list_plugin_tools` 确认插件已加载。
-- 确认插件版本包含 MCP 工具（16 个）。
-- 确认 `pluginId` 与安装清单一致。
+- 先调用 `dbx_plugin_list` 确认 RemoteX 出现在目录中；再用
+  `dbx_plugin_tools { "plugin_id": "io.dbx.remotex" }` 查看 16 个工具。
+- 确认 DBX 为 0.6.78+（插件要求 `host_api >= 1.5.0`），且插件为 0.1.5+。
+- 在 **设置 → MCP → 能力** 中启用 RemoteX，并按需放开授权上限与连接范围。
+- 确认 `plugin_id` 与安装清单一致（`io.dbx.remotex`）。
 
 ### 独立 stdio 模式连不上
 

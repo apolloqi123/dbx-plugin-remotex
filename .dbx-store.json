@@ -20,7 +20,7 @@
   "source": "https://github.com/apolloqi123/dbx-plugin-remotex",
   "homepage": "https://github.com/apolloqi123/dbx-plugin-remotex",
   "license": "MIT",
-  "releaseNotes": "SFTP uploads now run one task per top-level folder with overwrite/rename/cancel prompts, continue past individual failures, and show size, mtime and permission bits in file rows. VNC gains a \"fill window\" zoom mode with scroll/pan, remembers the password in the encrypted plugin store, supports macOS Apple ARD account login, batches compressed frame updates for smoother rendering, detects servers that cannot resize, and stops polling the host clipboard in the background. VNC sessions also reclaim the full workbench width like RDP.",
+  "releaseNotes": "RemoteX now declares its MCP tools in the plugin manifest (external_tools: true), so Cursor and other clients of the official dbx-mcp server can discover all 16 tools and call them through saved DBX connections without passwords in tool arguments. Each tool declares read/write/full access and a toolset; grant connections and access ceilings under Settings → MCP → Capabilities. Requires DBX 0.6.78+ (host_api >= 1.5.0).",
   "localizations": {
     "zh-CN": {
       "name": "RemoteX",

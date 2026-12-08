@@ -17,7 +17,7 @@ RemoteX 由两部分组成：
 │ DBX 宿主                                                     │
 │  · 插件生命周期、workbench 容器                              │
 │  · secret binding / connection store / Scheduler Task Provider│
-│  · MCP 桥（dbx_list_plugin_tools / dbx_call_plugin_tool）     │
+│  · MCP 桥（dbx_plugin_list / dbx_plugin_tools / dbx_plugin_call）│
 └───────────────┬─────────────────────────────┬───────────────┘
                 │ framed JSON-RPC + binary     │ host API
 ┌───────────────▼──────────────┐   ┌──────────▼───────────────┐

@@ -76,7 +76,7 @@ see the **RemoteX** connection entry and workbench.
 
 Requirements:
 
-- DBX host `host_api >= 1.0.0`
+- DBX host `host_api >= 1.5.0` (DBX 0.6.78+; authorize the plugin under Settings → MCP → Capabilities to reuse saved connections)
 - macOS, Linux, or Windows, matching the architecture of the release package
 
 ## Build from source

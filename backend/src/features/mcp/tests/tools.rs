@@ -563,6 +563,85 @@ fn tool_names_constant_matches_tool_definitions() {
     }
 }
 
+/// Manifest 契约：外部 `dbx-mcp` 只会暴露在 `mcp` 贡献里声明了 `access` 的工具。
+/// 任何新增/改名工具都必须同步声明，否则外部客户端看得见 `mcp/tools` 却调用不到。
+#[test]
+fn manifest_declares_every_external_tool_with_access() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../manifest.json");
+    let raw = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read manifest at {}: {error}", path.display()));
+    let manifest: Value = serde_json::from_str(&raw).expect("manifest.json must be valid JSON");
+    assert_eq!(
+        manifest["engines"]["host_api"], ">=1.5.0",
+        "the mcp contribution with per-tool access requires host API 1.5"
+    );
+    let mcp = manifest["contributions"]
+        .as_array()
+        .expect("contributions array")
+        .iter()
+        .find(|entry| entry["type"] == "mcp")
+        .expect("mcp contribution");
+    assert_eq!(
+        mcp["external_tools"], true,
+        "external dbx-mcp must be opted in"
+    );
+
+    let toolsets: Vec<&str> = mcp["toolsets"]
+        .as_array()
+        .expect("toolsets array")
+        .iter()
+        .map(|toolset| toolset["id"].as_str().expect("toolset id"))
+        .collect();
+    for toolset in &toolsets {
+        assert!(
+            mcp["tools"]
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|decl| decl["toolset"] == *toolset),
+            "toolset '{toolset}' is declared but unused"
+        );
+    }
+
+    let declared = mcp["tools"].as_object().expect("tools map");
+    let mut expected: Vec<&str> = TOOL_NAMES.to_vec();
+    expected.sort_unstable();
+    let mut actual: Vec<&str> = declared.keys().map(String::as_str).collect();
+    actual.sort_unstable();
+    assert_eq!(
+        actual, expected,
+        "manifest tools must match the sidecar's mcp/tools names"
+    );
+
+    for (name, declaration) in declared {
+        let access = declaration["access"]
+            .as_str()
+            .unwrap_or_else(|| panic!("tool '{name}' declares no access level"));
+        assert!(
+            matches!(access, "read" | "write" | "full"),
+            "tool '{name}' has an invalid access level '{access}'"
+        );
+        let toolset = declaration["toolset"]
+            .as_str()
+            .unwrap_or_else(|| panic!("tool '{name}' declares no toolset"));
+        assert!(
+            toolsets.contains(&toolset),
+            "tool '{name}' references unknown toolset '{toolset}'"
+        );
+        // 外部面由 manifest 的 access 决定只读性；sidecar 的 readOnlyHint 是
+        // 内置 AI 面的依据。两者对「只读」必须一致，否则同一个工具在两个面
+        // 会得到相反的默认审批行为。
+        let hint_read_only = tool_annotations(name)["readOnlyHint"]
+            .as_bool()
+            .unwrap_or(false);
+        assert_eq!(
+            access == "read",
+            hint_read_only,
+            "tool '{name}' declares access '{access}' but readOnlyHint is {hint_read_only}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn unknown_tool_names_get_actionable_errors() {
     let state = state();

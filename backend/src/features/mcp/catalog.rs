@@ -194,6 +194,10 @@ pub fn tool_definitions_for_host() -> Value {
             else {
                 continue;
             };
+            // 只移除宿主绑定的参数；内联凭据字段（password / privateKeyContent /
+            // sudoPassword / totpSecret / jumpHosts）刻意保留，供没有 lifecycle
+            // 的降级路径（旧宿主或未绑定连接）使用。外部 dbx-mcp 面由宿主绑定
+            // 连接并注入 lifecycle，不会读取这些字段，密码仍不经过工具参数。
             properties.remove("connectionId");
             properties.remove("timeoutSecs");
         }

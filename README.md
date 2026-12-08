@@ -94,7 +94,7 @@ RemoteX 是 DBX 的远程连接工作台。覆盖 SSH、Telnet、VNC、RDP、串
 
 要求：
 
-- DBX 宿主 `host_api >= 1.0.0`
+- DBX 宿主 `host_api >= 1.5.0`（DBX 0.6.78 及以上；插件在「设置 → MCP → 能力」中授权后可复用已保存连接）
 - macOS、Linux 或 Windows（按发布包架构选择）
 
 ## 从源码构建

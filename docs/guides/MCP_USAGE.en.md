@@ -13,43 +13,74 @@ semantics, permission profiles, and error handling, see the
 | Your client can spawn a process and DBX is not installed | **Standalone stdio** |
 | DBX is installed but the client only supports stdio | Standalone stdio + bridge fallback |
 
-## Option 1: DBX MCP bridge
+## Option 1: DBX MCP bridge (recommended)
 
-DBX's MCP server provides two generic bridge tools:
+Since RemoteX 0.1.5 the manifest declares an `mcp` contribution with
+`external_tools: true`, so the official `dbx-mcp` server merges the 16 tools
+into its catalog. You do not need a separate `--mcp` process for RemoteX, and
+passwords never appear in tool arguments.
 
-| Tool | Purpose |
-| --- | --- |
-| `dbx_list_plugin_tools` | Discover plugin tools and their JSON schemas |
-| `dbx_call_plugin_tool` | Call a plugin tool |
+### 1. Install dbx-mcp
 
-Client configuration:
+macOS / Linux:
+
+```bash
+curl -fsSL https://dbxio.com/install-mcp | sh
+```
+
+Windows PowerShell:
+
+```powershell
+irm https://dbxio.com/install-mcp.ps1 | iex
+```
+
+Homebrew: `brew install t8y2/tap/dbx-mcp`.
+
+The installer prints a client configuration. Use the expanded absolute path
+(GUI clients do not always inherit PATH):
 
 ```json
 {
   "mcpServers": {
     "dbx": {
-      "command": "/path/to/dbx",
-      "args": ["mcp"]
+      "command": "/Users/you/.dbx/bin/dbx-mcp"
     }
   }
 }
 ```
 
-Call flow:
+### 2. Authorize RemoteX in DBX
+
+Open **Settings → MCP → Capabilities**:
+
+1. Turn on the RemoteX card.
+2. Select the saved connections RemoteX may use (or allow all).
+3. Pick the access ceiling: read-only (default), write, or full.
+   - Read: `sftp_list_dir`, `sftp_stat`, `sftp_read_file`, `ssh_task_status`,
+     `ssh_list_connections`, `ssh_list_known_hosts`.
+   - Write: file writes, upload/download, known-hosts removal, close.
+   - Full: `ssh_exec`, `ssh_exec_sudo`, `ssh_multi_exec`, `ssh_run_bg`,
+     `ssh_terminal_input`.
+4. With high-risk call confirmation enabled, every `full` call asks first.
+
+### 3. Discover and call
 
 ```text
-dbx_list_connections
-  → find the target connection id
-dbx_list_plugin_tools
-  → confirm tool names and arguments
-dbx_call_plugin_tool {
-  "pluginId": "<plugin-id>",
+dbx_plugin_list
+  → find io.dbx.remotex
+dbx_plugin_tools { "plugin_id": "io.dbx.remotex" }
+  → confirm tool names, access levels and argument schemas
+dbx_plugin_call {
+  "plugin_id": "io.dbx.remotex",
   "tool": "ssh_exec",
-  "connectionId": "<connection id>",
+  "dbx_connection": "<connection id>",
   "arguments": { "command": "uptime" }
 }
 ```
 
+- Omit `dbx_connection` when only one connection is allowed.
+- In flat mode (the default) call `dbx_remotex__ssh_exec` directly.
+- Do not pass `connectionId` / `connectionName`; the host removes and binds them.
 - DBX resolves credentials; passwords never appear in tool arguments.
 - Jump hosts, sudo profiles, and TOTP settings are shared with the workbench.
 - Confirm the host key the first time you connect to an unknown host.
@@ -168,7 +199,7 @@ ssh_multi_exec {
 }
 ```
 
-Up to 10 targets. `ssh_multi_exec` does not provide sudo.
+Up to 10 targets; each entry is a connectionId or connectionName. `ssh_multi_exec` does not provide sudo.
 
 ### Distribute a file
 
@@ -196,8 +227,21 @@ Before any network I/O, a call passes:
 
 ### Tools are missing
 
-Call `dbx_list_plugin_tools` first. Confirm the plugin is loaded and its version
-includes all 16 tools.
+Call `dbx_plugin_list` and check that RemoteX appears, then call
+`dbx_plugin_tools { "plugin_id": "io.dbx.remotex" }` to see all 16 tools.
+If the plugin is absent:
+
+- Confirm DBX 0.6.78 or later (this plugin requires `host_api >= 1.5.0`).
+- Confirm RemoteX 0.1.5 or later is installed.
+- Turn on RemoteX under **Settings → MCP → Capabilities**.
+
+### A tool is visible but the call is rejected
+
+- Missing from the list / `AboveCeiling`: raise the access ceiling to `write`
+  or `full` on the Capabilities page.
+- `PendingApproval`: the tool is new or its level increased; approve it there.
+- Filtered by the global MCP tool allowlist or connection allowlist: check
+  **Settings → MCP**.
 
 ### A connection id cannot be resolved
 

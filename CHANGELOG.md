@@ -4,6 +4,15 @@
 
 This file records user-facing changes for RemoteX.
 
+## [0.1.5] — 2026-12-08
+
+- MCP：manifest 新增 `mcp` 贡献并声明 `external_tools: true`。官方 `dbx-mcp` / Cursor 等外部客户端现在能发现 RemoteX 的 16 个工具，并通过 `dbx_plugin_call`（或平铺的 `dbx_remotex__<tool>`）复用 DBX 已保存连接；凭据由宿主注入，工具参数不再需要密码（issue #4）。
+- 16 个工具按 `read` / `write` / `full` 声明访问级别，并分为远程执行、SFTP、连接三组；宿主的「设置 → MCP → 能力」可按连接授权、设置授权上限、逐工具关闭，`full` 工具还可叠加高危调用确认。
+- 宿主要求提升到 `host_api >= 1.5.0`（DBX 0.6.78+）。旧宿主无法解析 `mcp` 贡献，会按不兼容处理，而不是静默显示「没有工具」。
+- 文档对齐当前 DBX 工具名与安装方式：`dbx-mcp`、`dbx_plugin_list` / `dbx_plugin_tools` / `dbx_plugin_call`。
+
+**Adds the manifest `mcp` contribution with `external_tools: true`, so Cursor and other clients of the official `dbx-mcp` server can discover RemoteX's 16 tools and call them through saved DBX connections without passwords in tool arguments. Every tool declares a `read`/`write`/`full` access level and a toolset; the host Capabilities page can grant connections, set the ceiling, and disable individual tools. Requires `host_api >= 1.5.0` (DBX 0.6.78+).**
+
 ## [0.1.4] — 2026-12-07
 
 - SFTP 文件夹上传按顶层文件夹逐个上传：传输面板里每个文件夹一条任务，不再整批只显示一个文件夹；同名文件夹的覆盖确认复用「文件已存在」弹窗，可选择**覆盖 / 重命名 / 取消**，并勾选「应用到本批」让后续同名文件夹沿用当前选择。

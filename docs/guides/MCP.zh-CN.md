@@ -7,52 +7,86 @@ RemoteX 把 SSH/SFTP 能力暴露为 16 个 MCP 工具。本文是工具语义�
 
 | 方式 | 适用场景 | 凭据来源 |
 | --- | --- | --- |
-| DBX MCP 桥 | 已安装 DBX，希望复用保存的连接 | DBX 连接存储，工具参数不含密码 |
-| 独立 stdio | 没有 DBX 宿主，或客户端直接拉起进程 | 每次调用内联，或桥接转发 |
+| DBX MCP 桥（推荐） | 已安装 DBX，希望复用保存的连接 | 宿主注入的标准连接生命周期，工具参数不含密码 |
+| 独立 stdio | 没有 DBX 宿主，或客户端直接拉起进程 | 每次调用内联，或转发给运行中的 DBX 应用 |
 
 两种方式互斥：同一进程只运行插件模式或 MCP 模式。
 
 ## DBX MCP 桥
 
-DBX 的 MCP 服务器提供两个通用桥工具：
+RemoteX 在 manifest 中声明了 `mcp` 贡献（`external_tools: true`），并给 16 个工具分别声明
+`read` / `write` / `full` 访问级别。宿主 `dbx-mcp` 会把它们合并进 `tools/list`，名称形如
+`dbx_remotex__ssh_exec`；也支持懒发现入口。
 
-| 工具 | 作用 |
-| --- | --- |
-| `dbx_list_plugin_tools` | 列出已加载插件贡献的 MCP 工具与 JSON Schema |
-| `dbx_call_plugin_tool` | 调用插件工具；`connectionId` 引用 DBX 保存的连接 |
+### 1. 安装并配置 dbx-mcp
 
-示例：
+macOS / Linux：
 
-```json
-{
-  "name": "dbx_call_plugin_tool",
-  "arguments": {
-    "pluginId": "<plugin-id>",
-    "tool": "ssh_exec",
-    "connectionId": "<DBX connection id>",
-    "arguments": { "command": "uptime; df -h /" }
-  }
-}
+```bash
+curl -fsSL https://dbxio.com/install-mcp | sh
 ```
 
-- 连接凭据由宿主解析后经标准连接生命周期转发，不出现在工具参数里。
-- 跳板链、Quick Sudo、TOTP、提示词与认证流程设置与工作台一致。
-- 插件侧按 `connectionId` 维护连接池，断线自动重连。
-- 主机密钥沿用插件的 known_hosts；首次未知主机需先在或经工作台确认。
-- Scoped AI 会话中桥可能禁用变更类工具；以客户端实际可见的工具为准。
+Windows PowerShell：
 
-客户端配置：
+```powershell
+irm https://dbxio.com/install-mcp.ps1 | iex
+```
+
+安装脚本会打印各客户端的配置。`command` 请使用**展开后的可执行文件绝对路径**
+（如 `/Users/you/.dbx/bin/dbx-mcp`），不要写 `~` 或裸命令：
 
 ```json
 {
   "mcpServers": {
     "dbx": {
-      "command": "/path/to/dbx",
-      "args": ["mcp"]
+      "command": "/Users/you/.dbx/bin/dbx-mcp"
     }
   }
 }
 ```
+
+Homebrew 渠道：`brew install t8y2/tap/dbx-mcp`。
+
+### 2. 在 DBX 中授权 RemoteX
+
+打开 **设置 → MCP → 能力（Capabilities）**：
+
+- 启用 RemoteX 卡片；作者已声明 `external_tools: true`，工具才会出现在宿主目录里。
+- 勾选允许的已保存连接（或选择「全部连接」）。
+- 选择授权上限：只读（默认）/ 写入 / 完全访问；单工具还可以单独关闭。
+- 只读工具在作者 opt-in 后即可用；`write` 与 `full` 工具必须授予相应上限并在工具列表里确认。
+- 若开启「高危工具调用执行前请求人工确认」，`full` 工具每次调用都会先弹窗确认。
+
+### 3. 发现与调用
+
+懒发现入口（`DBX_MCP_PLUGIN_TOOLS=lazy` 或 `both`）：
+
+| 工具 | 作用 |
+| --- | --- |
+| `dbx_plugin_list` | 列出贡献 MCP 工具的插件及其可用连接数 |
+| `dbx_plugin_tools` | 按插件 id 查看工具名、说明与参数 Schema |
+| `dbx_plugin_call` | 按插件 id + 工具名调用 |
+
+```json
+{
+  "name": "dbx_plugin_call",
+  "arguments": {
+    "plugin_id": "io.dbx.remotex",
+    "tool": "ssh_exec",
+    "dbx_connection": "<DBX connection id>",
+    "arguments": { "command": "uptime; df -h /" }
+  }
+}
+```
+
+- 只有一个可用连接时可省略 `dbx_connection`；多个连接时用它选择。
+- 工具参数里不要传 `connectionId` / `connectionName`：宿主会移除并绑定。
+- 平铺模式（默认 `flat`）直接调用 `dbx_remotex__ssh_exec`。
+- 连接凭据由宿主解析后经标准连接生命周期注入，不出现在工具参数里。
+- 跳板链、Quick Sudo、TOTP、提示词与认证流程设置与工作台一致。
+- 插件侧按绑定的连接 id 维护连接池，断线自动重连。
+- 主机密钥沿用插件的 known_hosts；首次未知主机需先在或经工作台确认。
+- 作用域会话、全局 MCP 工具白名单与连接 allowlist 同样约束这些工具。
 
 ## 独立 stdio
 
@@ -106,32 +140,36 @@ dbx-plugin-sshx --mcp
 
 ## 工具目录（16 个）
 
+访问级别描述工具的最大副作用，用于外部 MCP 的授权上限：`read` 只读取，`write` 会写远端或本地文件/会话状态，`full` 可执行任意命令或提权。连接自身的「只读」门禁是另一层判断，只约束远端写；`sftp_download`、`ssh_close`、`ssh_remove_known_host` 因此标为 `write`，但在只读连接上仍可执行。
+
 ### 远程执行
 
-| 工具 | 语义 |
-| --- | --- |
-| `ssh_exec` | 非交互执行命令。只读连接只放行巡检白名单；灾难模式需 `confirmDestructive`；超过约 10 秒改用 `ssh_run_bg` |
-| `ssh_exec_sudo` | sudo 执行；密码经 stdin，TOTP/2FA 自动应答；只读连接直接拒绝 |
-| `ssh_multi_exec` | 一条命令在 1–10 个已保存连接上执行，支持并行/顺序与 `stopOnError`；不提供 sudo |
-| `ssh_run_bg` | nohup 脱离启动，返回 `taskId` / `pid` / `logPath`；断线不丢 |
-| `ssh_task_status` | 轮询后台任务：状态、退出码、输出尾部 |
-| `ssh_terminal_input` | 向已打开的 DBX 终端注入输入；不收集输出 |
+| 工具 | 访问级别 | 语义 |
+| --- | --- | --- |
+| `ssh_exec` | `full` | 非交互执行命令。只读连接只放行巡检白名单；灾难模式需 `confirmDestructive`；超过约 10 秒改用 `ssh_run_bg` |
+| `ssh_exec_sudo` | `full` | sudo 执行；密码经 stdin，TOTP/2FA 自动应答；只读连接直接拒绝 |
+| `ssh_multi_exec` | `full` | 一条命令在 1–10 个已保存连接上执行；`targets` 可填 connectionId 或 connectionName，支持并行/顺序与 `stopOnError`；不提供 sudo |
+| `ssh_run_bg` | `full` | nohup 脱离启动，返回 `taskId` / `pid` / `logPath`；断线不丢 |
+| `ssh_task_status` | `read` | 轮询后台任务：状态、退出码、输出尾部 |
+| `ssh_terminal_input` | `full` | 向已打开的 DBX 终端注入输入；不收集输出 |
 
 ### 文件传输
 
-| 工具 | 语义 |
-| --- | --- |
-| `sftp_list_dir` `sftp_stat` | 浏览与检查远端路径；`sftp_stat` 也用于判断存在性 |
-| `sftp_read_file` `sftp_write_file` | 读写远端文件，文本或 base64，支持 offset 分页 |
-| `sftp_upload` `sftp_download` | 本地 ↔ 远端单文件传输，受大小与本地路径约束 |
+| 工具 | 访问级别 | 语义 |
+| --- | --- | --- |
+| `sftp_list_dir` `sftp_stat` | `read` | 浏览与检查远端路径；`sftp_stat` 也用于判断存在性 |
+| `sftp_read_file` | `read` | 读取远端文件，文本或 base64，支持 offset 分页 |
+| `sftp_write_file` | `write` | 写远端文件；已存在文件需 `overwrite` |
+| `sftp_upload` `sftp_download` | `write` | 本地 ↔ 远端单文件传输，受大小与本地路径约束 |
 
 ### 连接与主机
 
-| 工具 | 语义 |
-| --- | --- |
-| `ssh_list_connections` | 列出连接元数据；不返回 secret 值 |
-| `ssh_list_known_hosts` `ssh_remove_known_host` | 管理插件 known_hosts，不改系统文件 |
-| `ssh_close` | 关闭缓存的连接 |
+| 工具 | 访问级别 | 语义 |
+| --- | --- | --- |
+| `ssh_list_connections` | `read` | 列出连接元数据；不返回 secret 值 |
+| `ssh_list_known_hosts` | `read` | 列出插件 known_hosts，不改系统文件 |
+| `ssh_remove_known_host` | `write` | 移除插件 known_hosts 条目 |
+| `ssh_close` | `write` | 关闭缓存的连接 |
 
 ## 安全门
 

@@ -3,14 +3,14 @@
   "manifest_version": 1,
   "id": "io.dbx.remotex",
   "name": "RemoteX",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "publisher": "apolloqi",
   "description": "Support SSH, Telnet, VNC, RDP, serial and local shell, plus SFTP management, Docker panel, host monitoring, command management and more — a unified DBX terminal and remote desktop workbench.",
   "source": "https://github.com/apolloqi123/dbx-plugin-remotex",
   "homepage": "https://github.com/apolloqi123/dbx-plugin-remotex",
   "icon": "assets/plugin.svg",
   "engines": {
-    "host_api": ">=1.0.0"
+    "host_api": ">=1.5.0"
   },
   "permissions": [
     "host.events",
@@ -1292,6 +1292,95 @@
       ]
     },
     {
+      "type": "mcp",
+      "id": "io.dbx.remotex.mcp",
+      "description": "SSH exec, SFTP and connection tools over saved DBX connections.",
+      "external_tools": true,
+      "toolsets": [
+        {
+          "id": "shell",
+          "title": "Remote shell",
+          "description": "Run commands, background tasks and terminal input over saved SSH connections."
+        },
+        {
+          "id": "files",
+          "title": "SFTP / files",
+          "description": "Browse, read, write and transfer files over SFTP."
+        },
+        {
+          "id": "connections",
+          "title": "Connections / hosts",
+          "description": "List saved connections and manage the plugin's known-hosts store."
+        }
+      ],
+      "tools": {
+        "ssh_exec": {
+          "toolset": "shell",
+          "access": "full"
+        },
+        "ssh_exec_sudo": {
+          "toolset": "shell",
+          "access": "full"
+        },
+        "ssh_multi_exec": {
+          "toolset": "shell",
+          "access": "full"
+        },
+        "ssh_terminal_input": {
+          "toolset": "shell",
+          "access": "full"
+        },
+        "ssh_run_bg": {
+          "toolset": "shell",
+          "access": "full"
+        },
+        "ssh_task_status": {
+          "toolset": "shell",
+          "access": "read"
+        },
+        "sftp_list_dir": {
+          "toolset": "files",
+          "access": "read"
+        },
+        "sftp_stat": {
+          "toolset": "files",
+          "access": "read"
+        },
+        "sftp_read_file": {
+          "toolset": "files",
+          "access": "read"
+        },
+        "sftp_write_file": {
+          "toolset": "files",
+          "access": "write"
+        },
+        "sftp_upload": {
+          "toolset": "files",
+          "access": "write"
+        },
+        "sftp_download": {
+          "toolset": "files",
+          "access": "write"
+        },
+        "ssh_list_connections": {
+          "toolset": "connections",
+          "access": "read"
+        },
+        "ssh_list_known_hosts": {
+          "toolset": "connections",
+          "access": "read"
+        },
+        "ssh_remove_known_host": {
+          "toolset": "connections",
+          "access": "write"
+        },
+        "ssh_close": {
+          "toolset": "connections",
+          "access": "write"
+        }
+      }
+    },
+    {
       "type": "command",
       "id": "open-local-terminal",
       "label": "RemoteX",
@@ -1358,6 +1447,9 @@
         },
         "io.dbx.remotex.tunnels.quick": {
           "label": "Start saved port forwards"
+        },
+        "io.dbx.remotex.mcp": {
+          "description": "SSH exec, SFTP and connection tools over saved DBX connections."
         }
       }
     },
@@ -1652,6 +1744,9 @@
         },
         "io.dbx.remotex.tunnels.quick": {
           "label": "Iniciar redirecciones guardadas"
+        },
+        "io.dbx.remotex.mcp": {
+          "description": "Ejecuta comandos SSH y ofrece herramientas SFTP y de conexión sobre conexiones guardadas de DBX."
         }
       }
     },
@@ -1946,6 +2041,9 @@
         },
         "io.dbx.remotex.tunnels.quick": {
           "label": "Avvia inoltri salvati"
+        },
+        "io.dbx.remotex.mcp": {
+          "description": "Esegue comandi SSH e offre strumenti SFTP e di connessione sulle connessioni salvate in DBX."
         }
       }
     },
@@ -2240,6 +2338,9 @@
         },
         "io.dbx.remotex.tunnels.quick": {
           "label": "保存済みポート転送を開始"
+        },
+        "io.dbx.remotex.mcp": {
+          "description": "保存済みの DBX 接続で SSH コマンドと SFTP・接続管理ツールを提供します。"
         }
       }
     },
@@ -2534,6 +2635,9 @@
         },
         "io.dbx.remotex.tunnels.quick": {
           "label": "Iniciar encaminhamentos salvos"
+        },
+        "io.dbx.remotex.mcp": {
+          "description": "Executa comandos SSH e oferece ferramentas SFTP e de conexão sobre conexões salvas do DBX."
         }
       }
     },
@@ -2828,6 +2932,9 @@
         },
         "io.dbx.remotex.tunnels.quick": {
           "label": "启用所有已保存端口映射"
+        },
+        "io.dbx.remotex.mcp": {
+          "description": "通过 DBX 已保存连接执行 SSH 命令，并提供 SFTP 与连接管理工具。"
         }
       }
     },
@@ -3122,6 +3229,9 @@
         },
         "io.dbx.remotex.tunnels.quick": {
           "label": "啟用所有已儲存連接埠映射"
+        },
+        "io.dbx.remotex.mcp": {
+          "description": "透過 DBX 已儲存連線執行 SSH 指令，並提供 SFTP 與連線管理工具。"
         }
       }
     }

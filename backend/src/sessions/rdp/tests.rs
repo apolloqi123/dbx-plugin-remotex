@@ -1190,7 +1190,7 @@ fn vendored_sspi_marks_ntlmv1_and_lm_as_unsupported() {
 
 #[test]
 fn client_build_encodes_the_package_version() {
-    assert_eq!(client_build(), 104); // 0.1.4 → 0*10000 + 1*100 + 4
+    assert_eq!(client_build(), 105); // 0.1.5 → 0*10000 + 1*100 + 5
 }
 
 #[test]

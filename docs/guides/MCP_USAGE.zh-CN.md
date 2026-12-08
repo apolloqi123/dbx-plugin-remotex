@@ -11,43 +11,72 @@ RemoteX 提供 16 个 MCP 工具，覆盖远程执行、后台任务、SFTP 与�
 | 客户端可以直接拉起进程，没有 DBX | **独立 stdio** |
 | 有 DBX，但客户端只支持 stdio | 独立 stdio + 桥接兜底 |
 
-## 方式一：DBX MCP 桥
+## 方式一：DBX MCP 桥（推荐）
 
-DBX 的 MCP 服务器内置两个通用桥工具：
+RemoteX 0.1.5 起在 manifest 中声明了 `mcp` 工具贡献（`external_tools: true`），由官方
+`dbx-mcp` 合并进工具目录，因此不需要为 RemoteX 单独配置 `--mcp` 进程，也不会把密码
+放进工具参数。
 
-| 工具 | 作用 |
-| --- | --- |
-| `dbx_list_plugin_tools` | 发现已加载插件的工具与参数 Schema |
-| `dbx_call_plugin_tool` | 调用插件工具 |
+### 1. 安装 dbx-mcp
 
-配置你的 MCP 客户端：
+macOS / Linux：
+
+```bash
+curl -fsSL https://dbxio.com/install-mcp | sh
+```
+
+Windows PowerShell：
+
+```powershell
+irm https://dbxio.com/install-mcp.ps1 | iex
+```
+
+Homebrew：`brew install t8y2/tap/dbx-mcp`。
+
+脚本会打印客户端配置。`command` 使用展开后的绝对路径（GUI 客户端不一定继承 PATH）：
 
 ```json
 {
   "mcpServers": {
     "dbx": {
-      "command": "/path/to/dbx",
-      "args": ["mcp"]
+      "command": "/Users/you/.dbx/bin/dbx-mcp"
     }
   }
 }
 ```
 
-调用流程：
+### 2. 在 DBX 中授权
+
+**设置 → MCP → 能力（Capabilities）**：
+
+1. 启用 RemoteX 卡片。
+2. 勾选允许 RemoteX 使用的已保存连接（或全部连接）。
+3. 选择授权上限：只读（默认）/ 写入 / 完全访问。
+   - 只读工具：`sftp_list_dir`、`sftp_stat`、`sftp_read_file`、`ssh_task_status`、
+     `ssh_list_connections`、`ssh_list_known_hosts`。
+   - 写入工具：写文件、上传/下载、移除 known_hosts、关闭连接。
+   - 完全访问：`ssh_exec`、`ssh_exec_sudo`、`ssh_multi_exec`、`ssh_run_bg`、
+     `ssh_terminal_input`。
+4. 若启用了「高危工具调用执行前请求人工确认」，完全访问工具每次调用都会先弹窗。
+
+### 3. 发现与调用
 
 ```text
-dbx_list_connections
-  → 找到目标连接 id
-dbx_list_plugin_tools
-  → 确认工具名与参数
-dbx_call_plugin_tool {
-  "pluginId": "<plugin-id>",
+dbx_plugin_list
+  → 找到 io.dbx.remotex
+dbx_plugin_tools { "plugin_id": "io.dbx.remotex" }
+  → 确认可用工具、访问级别与参数 Schema
+dbx_plugin_call {
+  "plugin_id": "io.dbx.remotex",
   "tool": "ssh_exec",
-  "connectionId": "<connection id>",
+  "dbx_connection": "<connection id>",
   "arguments": { "command": "uptime" }
 }
 ```
 
+- 只有一个允许连接时可省略 `dbx_connection`。
+- 平铺模式（默认）可直接调用 `dbx_remotex__ssh_exec`。
+- 工具参数里不要传 `connectionId` / `connectionName`，宿主会移除并绑定。
 - 凭据由 DBX 解析，不出现在工具参数里。
 - 连接配置（跳板、sudo、TOTP）与工作台共用。
 - 首次连接未知主机需确认主机密钥。
@@ -163,7 +192,7 @@ ssh_multi_exec {
 }
 ```
 
-一次最多 10 个目标；不提供 sudo。
+一次最多 10 个目标；`targets` 填 connectionId 或 connectionName。不提供 sudo。
 
 ### 文件分发
 
@@ -192,7 +221,18 @@ sftp_upload { connectionId, localPath: "/tmp/app.tar.gz", remotePath: "/tmp/app.
 
 ### 找不到工具
 
-先调用 `dbx_list_plugin_tools`。确认插件已加载且版本包含 16 个工具。
+先用 `dbx_plugin_list` 确认 RemoteX 出现在目录中，再调用
+`dbx_plugin_tools { "plugin_id": "io.dbx.remotex" }` 查看 16 个工具。没有出现在目录里时：
+
+- 确认 DBX 为 0.6.78 或更高（本插件要求 `host_api >= 1.5.0`）；
+- 确认插件版本为 0.1.5 或更高；
+- 在 **设置 → MCP → 能力** 中启用 RemoteX。
+
+### 工具看得见但调用被拒
+
+- `AboveCeiling` / 工具不在列表里：在能力页把授权上限调到 `write` 或 `full`。
+- `PendingApproval`：新工具或提升过权限级别，需要在能力页确认。
+- 被全局 MCP 工具白名单或连接 allowlist 过滤：检查 **设置 → MCP** 的对应设置。
 
 ### 连接 id 解析失败
 
