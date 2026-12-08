@@ -133,6 +133,22 @@ describe("transfer panel rows", () => {
     expect(rows.map((row) => row.taskId)).toEqual(["running", "queued"]);
   });
 
+  it("carries the transfer phase so local stages can be labelled", () => {
+    const rows = buildTransferRows(
+      input({
+        transferList: [
+          liveTask({ taskId: "staging", phase: "staging", transferred: 0, staged: 1000 }),
+          liveTask({ taskId: "pushing", phase: "uploading", transferred: 400 }),
+        ],
+      }),
+    );
+    expect(rows[0].phase).toBe("staging");
+    expect(rows[1].phase).toBe("uploading");
+    // 本地阶段不再把 staged 当传输进度：字节行停在网络计数上，进度条只跑一遍。
+    expect(rows[0].detailLabel).toBe("0 B / 1000 B");
+    expect(rows[1].detailLabel).toBe("400 B / 1000 B");
+  });
+
   it("marks paused rows and action affordances", () => {
     const rows = buildTransferRows(
       input({

@@ -542,7 +542,7 @@ const messages = {
       invalid: "Inserisci un numero intero positivo di MiB per ogni limite.",
       saved: "Limiti MCP salvati",
     },
-    transferStatus: { queued: "In coda", running: "Trasferimento", staging: "Buffering", completed: "Completato", cancelled: "Annullato", failed: "Non riuscito" },
+    transferStatus: { queued: "In coda", running: "Trasferimento", staging: "Buffering", completed: "Completato", cancelled: "Annullato", failed: "Non riuscito", compressing: "Compressione", decompressing: "Decompressione", ready: "Preparazione" },
     highlightRules: {
       title: "Evidenziazione parole chiave",
       add: "Aggiungi regola",

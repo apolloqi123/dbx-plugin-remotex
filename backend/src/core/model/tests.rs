@@ -216,6 +216,7 @@ fn manifest_connection_fields_stay_in_sync_with_parsing() {
         "rdp_resolution",
         "rdp_certificate_policy",
         "rdp_clipboard",
+        "rdp_interactive_logon",
         // 统一 RemoteX 连接把本地 Shell 折叠为 protocol=local 的一组字段。
         "shell",
         "cwd",

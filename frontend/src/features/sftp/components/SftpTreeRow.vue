@@ -208,6 +208,7 @@ function onDrop(event: DragEvent) {
 
 <style scoped>
 .sftp-tree-row {
+  position: relative;
   height: 28px;
   min-height: 28px;
   flex: 0 0 28px;
@@ -217,6 +218,12 @@ function onDrop(event: DragEvent) {
 .sftp-tree-row:focus-visible {
   outline: 1px solid var(--primary);
   outline-offset: -1px;
+}
+
+/* 键盘把焦点落进行内（行本身或行内按钮）时给同款底色：Info 的 background:
+   inherit 才有不透明底可盖住权限码，也顺带明确「当前键盘所在行」。 */
+.sftp-tree-row:focus-within {
+  background: var(--accent);
 }
 
 .sftp-tree-row.is-selected,
@@ -258,21 +265,24 @@ function onDrop(event: DragEvent) {
 }
 
 /* 行尾元信息：小字 + 低对比度，右对齐；列宽用 min-width 保持跨行对齐，
-   数字用 tabular-nums 防止跳动。窄面板按容器宽度逐级隐藏权限码/时间。 */
+   数字用 tabular-nums 防止跳动。窄面板按容器宽度逐级隐藏权限码/时间。
+   gap 压到 4px、列宽收到内容所需的下限：把省下的宽度全给文件名。
+   Info 按钮不再参与 flex 布局（见下方绝对定位），所以这里直接顶到行尾。 */
 .sftp-tree-meta {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
   flex: 0 0 auto;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
-  padding-left: 6px;
+  padding-left: 4px;
   color: var(--muted-foreground);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   line-height: 1;
   opacity: 0.72;
   white-space: nowrap;
+  transition: opacity 120ms ease;
 }
 
 .sftp-tree-row.is-selected .sftp-tree-meta,
@@ -288,15 +298,15 @@ function onDrop(event: DragEvent) {
 }
 
 .sftp-tree-size {
-  min-width: 42px;
+  min-width: 36px;
 }
 
 .sftp-tree-modified {
-  min-width: 52px;
+  min-width: 48px;
 }
 
 .sftp-tree-perms {
-  min-width: 26px;
+  min-width: 24px;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   letter-spacing: 0.02em;
 }
@@ -307,6 +317,12 @@ function onDrop(event: DragEvent) {
   .sftp-tree-perms {
     display: none;
   }
+  /* 权限码列已被收起，Info 悬停时就没有「权限码」可盖：改让元信息整块淡出，
+     避免图标压掉半个日期（宽面板下仍是图标盖住权限码）。 */
+  .sftp-tree-row:hover .sftp-tree-meta,
+  .sftp-tree-row:focus-within .sftp-tree-meta {
+    opacity: 0;
+  }
 }
 
 @container (max-width: 230px) {
@@ -315,24 +331,29 @@ function onDrop(event: DragEvent) {
   }
 }
 
-/* 行尾 Info：默认隐藏，只对「当前目录行 / 鼠标悬停行 / 键盘焦点行」显示，
-   避免每行都挂一个常驻图标。 */
+/* 行尾 Info：默认隐藏，鼠标悬停/键盘焦点时显示。绝对定位在权限码上方，不占
+   行内宽度（文件名因此拿到 Info 原本预留的 16px）；宽度取权限码列宽，悬停时
+   整块盖住权限码而不是只遮住半个数字。background: inherit 取当前行底色。 */
 .sftp-tree-info {
+  position: absolute;
+  right: 3px;
+  top: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 16px;
-  width: 16px;
-  height: 16px;
-  margin-left: auto;
+  width: 28px;
+  height: 18px;
   padding: 0;
   border: 0;
   border-radius: 3px;
-  background: transparent;
+  background: inherit;
   color: var(--muted-foreground);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
+  transform: translateY(-50%);
+  transition: opacity 120ms ease;
+  z-index: 1;
 }
 
 .sftp-tree-info svg {
@@ -341,7 +362,6 @@ function onDrop(event: DragEvent) {
 }
 
 .sftp-tree-row:hover .sftp-tree-info,
-.sftp-tree-row.is-current .sftp-tree-info,
 .sftp-tree-row:focus-within .sftp-tree-info,
 .sftp-tree-info:focus-visible {
   opacity: 1;

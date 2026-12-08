@@ -4,6 +4,14 @@
 
 This file records user-facing changes for RemoteX.
 
+## [0.1.7] — 2026-12-08
+
+- SFTP 上传不再看起来「传了两遍、进度条跑了两次」：传输行与进度条只跟随真实网络字节数，本机缓冲/压缩阶段改用「缓冲中 / 压缩中 / 解压中 / 准备中」状态标签区分（issue #5）。文件仍只上传一次；若远端真的出现 `name (1).ext`，说明是重复拖入/重复点击触发了同名重命名。
+- SFTP 文件树行尾的大小、修改时间、权限码整体右对齐并收紧列间距；详情图标不再占用行内宽度，鼠标悬停时覆盖在权限码位置显示，文件名因此可以多显示约 20px。
+- RDP 连接表单新增「交互式登录」：不自动登录，停在 Windows 登录界面由用户手动输入密码，并关闭 NLA。用于 Windows 一直停在「请稍等」这一已知的远端会话/配置文件问题（issue #6）；已在故障排查文档补充该场景的处理步骤。
+
+**SFTP uploads no longer look like they run twice — the row and progress bar follow only the real network bytes, and local buffering/compression is shown as a phase label (issue #5). SFTP rows right-align and tighten the size/date/permission columns, and the details icon now overlays the permission code on hover instead of reserving width, leaving more room for names. RDP gains an "Interactive sign-in" option that opens the Windows sign-in screen instead of auto-logon and turns NLA off, for hosts that hang on "Please wait" (issue #6).**
+
 ## [0.1.6] — 2026-12-08
 
 - 简体和繁体中文界面中，插件名称显示为「终端远程X」；其他语言保持 `RemoteX`。连接入口、工作台与本地终端入口的中文标签同步更新。

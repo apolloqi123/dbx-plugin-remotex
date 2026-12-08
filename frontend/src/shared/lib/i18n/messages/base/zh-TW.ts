@@ -547,6 +547,9 @@ const messages = {
       completed: "已完成",
       cancelled: "已取消",
       failed: "失敗",
+      compressing: "壓縮中",
+      decompressing: "解壓中",
+      ready: "準備中",
     },
     highlightRules: {
       title: "關鍵詞高亮",

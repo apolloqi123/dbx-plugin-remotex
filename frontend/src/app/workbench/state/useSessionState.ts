@@ -45,6 +45,8 @@ interface ConnectionSummary {
   rdpHeight?: number;
   rdpCertificatePolicy?: "prompt" | "strict" | "accept-temporarily";
   rdpClipboard?: boolean;
+  /** 不自动登录：停在 Windows 登录界面手动输入（绕过「请稍等」卡住）。 */
+  rdpInteractiveLogon?: boolean;
 }
 
 /**
@@ -144,6 +146,7 @@ export function useSessionState(options: {
             ? ("prompt" as const)
             : undefined,
       rdpClipboard: field("rdp_clipboard") === undefined ? undefined : field("rdp_clipboard") === true || field("rdp_clipboard") === "true",
+      rdpInteractiveLogon: field("rdp_interactive_logon") === undefined ? undefined : field("rdp_interactive_logon") === true || field("rdp_interactive_logon") === "true",
     };
   });
   // sidecar 查询到的权威协议（connection/protocol）：真实宿主推给 webview 的

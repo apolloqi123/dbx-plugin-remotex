@@ -239,12 +239,19 @@ impl Plugin {
                 }
                 // 表单密码/用户名合并：请求已带密码（弹窗路径）时不覆盖；
                 // 用户名只在请求留空时补（连接表单 username 对 telnet/rdp 可见）。
-                if request
-                    .password
-                    .as_deref()
-                    .map(str::is_empty)
-                    .unwrap_or(true)
-                {
+                // 交互式登录（autologon=false，issue #6）只跳过密码合并：该模式的
+                // 全部意义就是不向目标机预交凭据，由用户在 Windows 登录界面自己
+                // 输入；用户名不是机密，照常补齐，否则表单留空的连接会直接失败。
+                let interactive_logon =
+                    !crate::sessions::rdp::wire::merges_form_password(request.autologon);
+                let wants_form_password = !interactive_logon
+                    && request
+                        .password
+                        .as_deref()
+                        .map(str::is_empty)
+                        .unwrap_or(true);
+                let wants_form_username = request.username.trim().is_empty();
+                if wants_form_password || wants_form_username {
                     let merge_id = request
                         .connection_id
                         .as_deref()
@@ -255,10 +262,12 @@ impl Plugin {
                         .get(request.connection_id.as_deref().unwrap_or_default())
                     {
                         log_rdp_debug(format!(
-                            "rdp/start merge id={merge_id}: credentials merged (username set)"
+                            "rdp/start merge id={merge_id}: staged credentials (password merged: {wants_form_password})"
                         ));
-                        request.password = Some(password);
-                        if request.username.trim().is_empty() && !username.is_empty() {
+                        if wants_form_password {
+                            request.password = Some(password);
+                        }
+                        if wants_form_username && !username.is_empty() {
                             request.username = username;
                         }
                     } else {

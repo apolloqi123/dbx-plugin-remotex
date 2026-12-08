@@ -549,6 +549,9 @@ const messages = {
       completed: "Completed",
       cancelled: "Cancelled",
       failed: "Failed",
+      compressing: "Compressing",
+      decompressing: "Extracting",
+      ready: "Preparing",
     },
     highlightRules: {
       title: "Keyword highlighting",

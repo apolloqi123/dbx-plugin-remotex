@@ -97,6 +97,19 @@ describe("TransferRow", () => {
     expect(wrapper.find(".transfer-detail-state").text()).toContain("transferStatus.failed");
   });
 
+  it("labels local transfer phases instead of a generic transfer status", () => {
+    const wrapper = mount(TransferRow, {
+      props: { row: row({ status: "running", phase: "staging", percent: 0 }), t, expanded: false },
+    });
+    expect(wrapper.text()).toContain("transferStatus.staging");
+    expect(wrapper.text()).not.toContain("transferStatus.running");
+
+    const pushing = mount(TransferRow, {
+      props: { row: row({ status: "running", phase: "uploading" }), t, expanded: false },
+    });
+    expect(pushing.text()).toContain("transferStatus.running");
+  });
+
   it("uses the folder tile for directory transfers and hides completed status text", () => {
     const wrapper = mount(TransferRow, {
       props: {

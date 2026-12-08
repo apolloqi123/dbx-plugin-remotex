@@ -126,7 +126,13 @@ export function useRdpSession(options: {
         height: options.height,
         certificatePolicy: options.certificatePolicy,
         clipboard: options.clipboard,
-        ...(options.password ? { password: options.password } : {}),
+        // 交互式登录：关掉自动登录，并让 sidecar 不再走 CredSSP 预认证——两者
+        // 任一开启，Windows 都会用本次凭据静默登录，登录界面根本不会出现。
+        // 该模式下密码不随连接下发：登录界面出现前没有任何认证步骤需要它，
+        // 早发只会让凭据在「交互式」预期之外过一次网。
+        autologon: options.interactiveLogon ? false : undefined,
+        ...(options.interactiveLogon ? { useNla: false } : {}),
+        ...(options.password && !options.interactiveLogon ? { password: options.password } : {}),
         ...(options.domain ? { domain: options.domain } : {}),
         compressFrames: true,
       });

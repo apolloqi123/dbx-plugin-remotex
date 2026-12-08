@@ -21,6 +21,9 @@ export interface RdpConnectOptions {
   certificatePolicy: "prompt" | "strict" | "accept-temporarily";
   clipboard: boolean;
   scaleMode: "fit" | "stretch" | "actual";
+  /** 关闭服务端自动登录（INFO_AUTOLOGON）并要求关闭 NLA：Windows 会停在
+   *  登录界面等用户手动输入。用于绕过「卡在请稍等」的服务端会话问题。 */
+  interactiveLogon?: boolean;
 }
 
 interface Props {
@@ -46,6 +49,7 @@ const form = reactive({
   certificatePolicy: "prompt" as RdpConnectOptions["certificatePolicy"],
   clipboard: true,
   scaleMode: "fit" as RdpConnectOptions["scaleMode"],
+  interactiveLogon: false,
 });
 
 // 上次连接参数记忆（pluginStore，跨会话保留；凭据类字段（username/password）
@@ -55,6 +59,7 @@ const RDP_LAST_KEY = "rdp-connect-last";
 for (const [key, value] of Object.entries(loadLastConnectParams<RdpConnectOptions>(RDP_LAST_KEY))) {
   if (typeof value === "string" && key in form) (form as unknown as Record<string, unknown>)[key] = value;
   if (typeof value === "boolean" && (key === "clipboard")) form.clipboard = value;
+  if (key === "interactiveLogon" && typeof value === "boolean") form.interactiveLogon = value;
   if (key === "certificatePolicy" && (value === "prompt" || value === "strict" || value === "accept-temporarily")) {
     form.certificatePolicy = value;
   }
@@ -72,6 +77,7 @@ function persistLastRdpForm() {
     certificatePolicy: form.certificatePolicy,
     clipboard: form.clipboard,
     scaleMode: form.scaleMode,
+    interactiveLogon: form.interactiveLogon,
   });
 }
 
@@ -90,8 +96,12 @@ watch(
     if (!open) return;
     hostError.value = false;
     sizeError.value = false;
+    // 取消后残留的密码属于上一个主机：每次打开先清，避免误发给新目标。
+    form.password = "";
     // A fallback dialog for a saved connection must show its host/credentials;
     // last-used preferences only fill what the connection does not provide.
+    // 优先级：连接配置（seed）> 上次弹窗参数（rdp-connect-last）。有 seed 时
+    // 一切以连接配置为准；纯弹窗（无保存连接）才沿用上次参数。
     const seed = props.seed;
     if (!seed) return;
     form.host = seed.host;
@@ -103,7 +113,9 @@ watch(
     form.certificatePolicy = seed.certificatePolicy;
     form.clipboard = seed.clipboard;
     form.scaleMode = seed.scaleMode;
+    form.interactiveLogon = seed.interactiveLogon === true;
   },
+  { immediate: true },
 );
 
 function parsePort(raw: string): number {
@@ -139,13 +151,16 @@ function submit() {
     host,
     port,
     username: form.username.trim(),
-    ...(form.password ? { password: form.password } : {}),
+    // 交互式登录不把表单密码交给下游：凭据在 Windows 登录界面输入（sidecar 也会
+    // 在 autologon=false 时忽略/丢弃密码，两处一致）。
+    ...(form.password && !form.interactiveLogon ? { password: form.password } : {}),
     ...(form.domain.trim() ? { domain: form.domain.trim() } : {}),
     width,
     height,
     certificatePolicy: form.certificatePolicy,
     clipboard: form.clipboard,
     scaleMode: form.scaleMode,
+    interactiveLogon: form.interactiveLogon,
   });
   form.password = "";
 }
@@ -206,9 +221,16 @@ function submit() {
         </label>
       </div>
       <label class="rdp-clipboard-toggle">
-        <input v-model="form.clipboard" type="checkbox" />
+        <input v-model="form.clipboard" type="checkbox" data-testid="rdp-clipboard" />
         <span>{{ t("rdp.clipboard") }}</span>
       </label>
+      <label class="rdp-clipboard-toggle" :title="t('rdp.interactiveLogonHint')">
+        <input v-model="form.interactiveLogon" type="checkbox" data-testid="rdp-interactive-logon" />
+        <span>{{ t("rdp.interactiveLogon") }}</span>
+      </label>
+      <p v-if="form.interactiveLogon" class="muted vnc-security-note">
+        <TriangleAlert class="h-3.5 w-3.5" />{{ t("rdp.interactiveLogonHint") }}
+      </p>
       <p v-if="sizeError" class="muted vnc-password-error">{{ t("rdp.sizeError") }}</p>
       <footer>
         <button @click="emit('update:open', false)">{{ t("cancel") }}</button>

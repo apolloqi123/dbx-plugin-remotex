@@ -542,7 +542,7 @@ const messages = {
       invalid: "各上限に正の整数（MiB）を入力してください。",
       saved: "MCP サイズ上限を保存しました",
     },
-    transferStatus: { queued: "待機中", running: "転送中", staging: "バッファ中", completed: "完了", cancelled: "キャンセル", failed: "失敗" },
+    transferStatus: { queued: "待機中", running: "転送中", staging: "バッファ中", completed: "完了", cancelled: "キャンセル", failed: "失敗", compressing: "圧縮中", decompressing: "展開中", ready: "準備中" },
     highlightRules: {
       title: "キーワード ハイライト",
       add: "ルールを追加",

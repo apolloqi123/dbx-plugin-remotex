@@ -1,6 +1,7 @@
 // 传输弹层行模型（纯逻辑）：把活跃任务、落盘历史与断点续传统一成同一种
 // 展示行，供筛选条与 TransferRow 复用。不依赖 Vue，便于单测排序/去重/计数。
 import type { TransferHistoryEntry } from "./transferHistory";
+import type { TransferPhase } from "./transferProgress";
 import type { ResumableUploadTask } from "./transferResume";
 import type { TransferTask } from "./transferQueue";
 
@@ -17,6 +18,9 @@ export interface TransferRowView {
   fileName: string;
   direction: "upload" | "download";
   status: TransferRowStatus;
+  /** 活跃行的传输阶段（staging/compressing/…）：行内状态标签据此显示「缓冲中/
+   *  压缩中」等本机阶段文案，避免同一句「传输中」下字节从满值重新开始。 */
+  phase?: TransferPhase;
   percent: number;
   sizeLabel: string;
   detailLabel: string;
@@ -90,6 +94,7 @@ function liveRow(task: TransferTask, input: BuildTransferRowsInput): TransferRow
     fileName: task.displayName ?? displayTransferFileName(task.fileName || task.taskId, input.folderLabel),
     direction: task.direction,
     status,
+    phase: task.phase,
     percent,
     sizeLabel: input.formatBytes(task.size),
     detailLabel: `${input.formatBytes(input.transferShownBytes(task))} / ${input.formatBytes(task.size)}`,

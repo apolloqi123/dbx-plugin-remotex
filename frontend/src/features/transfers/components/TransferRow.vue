@@ -58,6 +58,15 @@ const fileName = computed(() => {
   return name.split(/[/\\]/).pop() || name;
 });
 
+/** 本地（非网络）传输阶段 → 状态文案键。网络阶段（uploading/fetching/
+ *  transferring）不在此列，仍用进度百分比表达。 */
+const LOCAL_PHASE_STATUS: Partial<Record<NonNullable<TransferRowView["phase"]>, string>> = {
+  staging: "staging",
+  compressing: "compressing",
+  decompressing: "decompressing",
+  ready: "ready",
+};
+
 const fileType = computed(() => {
   if (props.row.isFolder) return { tone: "amber", icon: Folder };
   return FILE_TYPES.find((entry) => entry.pattern.test(fileName.value)) ?? { tone: "neutral", icon: File };
@@ -66,12 +75,21 @@ const fileType = computed(() => {
 const statusText = computed(() => {
   if (props.row.paused) return props.t("transferPaused");
   if (props.row.status === "resumable") return props.t("transferStatus.resumable");
+  // 本机阶段（缓冲/压缩/解压/准备）优先于通用的「传输中」：阶段自带独立计数，
+  // 只换计数器的瞬间不该看起来像「又传了一遍」（issue #5）。
+  if (props.row.status === "running" && props.row.phase && LOCAL_PHASE_STATUS[props.row.phase]) {
+    return props.t(`transferStatus.${LOCAL_PHASE_STATUS[props.row.phase]!}`);
+  }
   return props.t(`transferStatus.${props.row.status}`);
 });
 
 // 已完成只留圆点（参考面板的默认形态）；进行中/失败/取消/暂停显式写状态。
 const statusVisible = computed(() =>
-  props.row.paused || ["running", "queued", "staging", "failed", "cancelled", "resumable"].includes(props.row.status),
+  props.row.paused ||
+  // 状态值本身会显式写出的：进行中/排队/失败/取消/可续传。阶段值
+  // （staging/compressing/…）不是状态，可见性由 running 覆盖，文案切换在
+  // statusText 里完成。
+  ["running", "queued", "failed", "cancelled", "resumable"].includes(props.row.status),
 );
 
 const statusClass = computed(() => (props.row.paused ? "is-paused" : `is-${props.row.status}`));

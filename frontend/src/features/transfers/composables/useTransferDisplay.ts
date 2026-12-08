@@ -15,10 +15,14 @@ export function useTransferDisplay() {
     return task.phase !== undefined && INDETERMINATE_BAR_PHASES.has(task.phase) ? undefined : transferPercent(task);
   }
 
-  /** staging/compressing 行展示的字节数：本地阶段计数（spool 缓存/压缩输入）；
-   * 其余阶段是已推送/已接收计数。 */
+  /** 展示用字节数：始终取网络计数 `transferred`（上传 = 已推送，下载 = 已接收）。
+   *
+   * staging/compressing 是本地落盘/CPU 阶段的独立计数（`staged`），它会在推送
+   * 开始前先跑到满值，随后网络计数从 0 重新爬升——同一行先「满了」再「重来」，
+   * 读起来就是「上传了两遍、进度条跑了两次」。（issue #5）本地阶段改由阶段
+   * 标签（缓冲中/压缩中）表达，进度条与字节行因此只跑一遍。 */
   function transferShownBytes(task: TransferTask): number {
-    return task.phase === "staging" || task.phase === "compressing" ? task.staged ?? 0 : task.transferred;
+    return task.transferred;
   }
 
   /** 精确字节数 tooltip：化解 5.9GB(十进制) vs 5.49GiB(二进制) 的口径困惑（issue #60）。 */

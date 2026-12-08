@@ -28,6 +28,7 @@ export interface RdpConnectionContext {
   rdpHeight?: number;
   rdpCertificatePolicy?: "prompt" | "strict" | "accept-temporarily";
   rdpClipboard?: boolean;
+  rdpInteractiveLogon?: boolean;
 }
 
 export function useRdpWorkbench(options: {
@@ -218,6 +219,7 @@ export function useRdpWorkbench(options: {
       certificatePolicy: conn.rdpCertificatePolicy ?? "prompt",
       clipboard: conn.rdpClipboard ?? true,
       scaleMode: "fit",
+      interactiveLogon: conn.rdpInteractiveLogon ?? false,
     };
   });
 
@@ -344,6 +346,7 @@ async function startRdpFromConnection(): Promise<boolean> {
     certificatePolicy: conn.rdpCertificatePolicy ?? "prompt",
     clipboard: conn.rdpClipboard ?? true,
     scaleMode: "fit",
+    interactiveLogon: conn.rdpInteractiveLogon ?? false,
     ...(conn.rdpDomain ? { domain: conn.rdpDomain } : {}),
   });
 }

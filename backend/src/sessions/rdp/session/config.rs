@@ -46,7 +46,7 @@ pub(crate) fn build_ironrdp_config(
         // TLS is always on: CredSSP rides on TLS and the legacy "standard
         // RDP security" path is never advertised (checklist §3-C).
         .with_tls(true)
-        .with_autologon(true)
+        .with_autologon(entry.autologon)
         // NyaTerm: IronRDP 0.17 decodes compressed FastPath bitmaps
         // inconsistently after reactivation — do not advertise bulk
         // compression.

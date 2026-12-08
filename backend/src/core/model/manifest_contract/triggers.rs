@@ -312,6 +312,7 @@ fn bindings_match_parse_surfaces() {
         "rdp_resolution",
         "rdp_certificate_policy",
         "rdp_clipboard",
+        "rdp_interactive_logon",
         // protocol=local 的本地 Shell 目标：外部配置由 LocalTarget 读取。
         "shell",
         "cwd",

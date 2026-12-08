@@ -3,7 +3,7 @@
   "manifest_version": 1,
   "id": "io.dbx.remotex",
   "name": "RemoteX",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "publisher": "apolloqi",
   "description": "Support SSH, Telnet, VNC, RDP, serial and local shell, plus SFTP management, Docker panel, host monitoring, command management and more — a unified DBX terminal and remote desktop workbench.",
   "source": "https://github.com/apolloqi123/dbx-plugin-remotex",
@@ -1173,6 +1173,20 @@
           }
         },
         {
+          "key": "rdp_interactive_logon",
+          "label": "Interactive sign-in",
+          "type": "boolean",
+          "binding": "config",
+          "default": false,
+          "description": "Open the Windows sign-in screen instead of logging on automatically. Use it when Windows hangs on 'Please wait'; NLA is turned off in this mode.",
+          "visible_when": {
+            "field": "protocol",
+            "one_of": [
+              "rdp"
+            ]
+          }
+        },
+        {
           "key": "shell",
           "label": "Shell",
           "type": "text",
@@ -1709,6 +1723,10 @@
             "env": {
               "label": "Variables de entorno",
               "description": "Variables de entorno adicionales, una línea NAME=value cada una. TERM, COLORTERM y TERM_PROGRAM los gestiona el terminal; las líneas vacías o mal formadas se ignoran."
+            },
+            "rdp_interactive_logon": {
+              "label": "Inicio de sesión interactivo",
+              "description": "Abre la pantalla de inicio de sesión de Windows en lugar de iniciar sesión automáticamente. Úsalo cuando Windows se quede en «Espera un momento»; en este modo se desactiva NLA."
             }
           },
           "actions": {
@@ -2006,6 +2024,10 @@
             "env": {
               "label": "Variabili d'ambiente",
               "description": "Variabili d'ambiente aggiuntive, una riga NAME=value ciascuna. TERM, COLORTERM e TERM_PROGRAM sono gestite dal terminale; le righe vuote o malformate vengono ignorate."
+            },
+            "rdp_interactive_logon": {
+              "label": "Accesso interattivo",
+              "description": "Apre la schermata di accesso di Windows invece di accedere automaticamente. Usalo quando Windows resta su «Attendere…»; in questa modalità NLA è disattivato."
             }
           },
           "actions": {
@@ -2303,6 +2325,10 @@
             "env": {
               "label": "環境変数",
               "description": "追加の環境変数（1 行に NAME=value）。TERM・COLORTERM・TERM_PROGRAM はターミナルが管理し、空行や不正な行は無視されます。"
+            },
+            "rdp_interactive_logon": {
+              "label": "対話サインイン",
+              "description": "自動ログオンせず Windows のサインイン画面を開きます。Windows が「しばらくお待ちください」のまま進まない場合に使用します。このモードでは NLA は無効になります。"
             }
           },
           "actions": {
@@ -2600,6 +2626,10 @@
             "env": {
               "label": "Variáveis de ambiente",
               "description": "Variáveis de ambiente adicionais, uma linha NAME=value cada uma. TERM, COLORTERM e TERM_PROGRAM são gerenciados pelo terminal; linhas vazias ou malformadas são ignoradas."
+            },
+            "rdp_interactive_logon": {
+              "label": "Entrada interativa",
+              "description": "Abre a tela de entrada do Windows em vez de entrar automaticamente. Use quando o Windows fica preso em «Aguarde»; neste modo o NLA é desativado."
             }
           },
           "actions": {
@@ -2897,6 +2927,10 @@
             "env": {
               "label": "环境变量",
               "description": "追加的环境变量，每行一条 NAME=value。TERM、COLORTERM、TERM_PROGRAM 由终端托管；空行与格式非法的行将被忽略。"
+            },
+            "rdp_interactive_logon": {
+              "label": "交互式登录",
+              "description": "不自动登录，改为停在 Windows 登录界面手动输入。适用于 Windows 一直停在「请稍等」的情况；此模式会关闭 NLA。"
             }
           },
           "actions": {
@@ -3194,6 +3228,10 @@
             "env": {
               "label": "環境變數",
               "description": "附加的環境變數，每行一條 NAME=value。TERM、COLORTERM、TERM_PROGRAM 由終端機託管；空行與格式非法的行將被忽略。"
+            },
+            "rdp_interactive_logon": {
+              "label": "互動式登入",
+              "description": "不自動登入，改為停在 Windows 登入畫面手動輸入。適用於 Windows 一直停在「請稍等」的情況；此模式會關閉 NLA。"
             }
           },
           "actions": {

@@ -19,6 +19,7 @@ use std::time::Duration;
 mod compression;
 mod file_clipboard;
 mod lifecycle;
+mod wire;
 
 // —— 配置归一化 ————————————————————————————————————————————
 
@@ -985,23 +986,6 @@ fn cert_key_is_case_insensitive() {
 
 // —— B6：start 请求脱敏 + wire 身份上界 ————————————————————————
 
-#[test]
-fn start_request_debug_redacts_the_password() {
-    let request: RdpStartRequest = serde_json::from_value(serde_json::json!({
-        "workbenchId": "w1", "host": "rdp.local", "username": "admin",
-        "password": "hunter2"
-    }))
-    .expect("parse");
-    let rendered = format!("{request:?}");
-    assert!(rendered.contains("<set>"), "{rendered}");
-    assert!(!rendered.contains("hunter2"), "{rendered}");
-    let request: RdpStartRequest = serde_json::from_value(serde_json::json!({
-        "workbenchId": "w1", "host": "rdp.local", "username": "admin"
-    }))
-    .expect("parse");
-    assert!(format!("{request:?}").contains("None"));
-}
-
 #[tokio::test]
 async fn start_rejects_oversized_wire_identities() {
     let runtime = RdpSessionRuntime::new();
@@ -1017,6 +1001,7 @@ async fn start_rejects_oversized_wire_identities() {
         width: None,
         height: None,
         use_nla: None,
+        autologon: None,
         certificate_policy: None,
         clipboard: None,
         reconnect_attempts: None,
@@ -1079,6 +1064,7 @@ fn test_session_entry(
         width: AtomicU16::new(1280),
         height: AtomicU16::new(800),
         use_nla: true,
+        autologon: true,
         cert_policy: CertPolicy::Prompt,
         clipboard_enabled: true,
         compress_frames: AtomicBool::new(false),
@@ -1108,6 +1094,7 @@ fn idempotent_start_request(workbench_id: &str, host: &str) -> RdpStartRequest {
         width: None,
         height: None,
         use_nla: None,
+        autologon: None,
         certificate_policy: None,
         clipboard: None,
         reconnect_attempts: None,
@@ -1190,7 +1177,7 @@ fn vendored_sspi_marks_ntlmv1_and_lm_as_unsupported() {
 
 #[test]
 fn client_build_encodes_the_package_version() {
-    assert_eq!(client_build(), 106); // 0.1.6 → 0*10000 + 1*100 + 6
+    assert_eq!(client_build(), 107); // 0.1.7 → 0*10000 + 1*100 + 7
 }
 
 #[test]

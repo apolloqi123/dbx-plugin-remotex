@@ -278,6 +278,7 @@ for (const protocol of options("protocol")) {
   current.visible("rdp_resolution", protocol === "rdp");
   current.visible("rdp_certificate_policy", protocol === "rdp");
   current.visible("rdp_clipboard", protocol === "rdp");
+  current.visible("rdp_interactive_logon", protocol === "rdp");
 }
 
 assert.equal(byKey.sudo_whitelist.type, "textarea");
@@ -719,7 +720,7 @@ for (const key of ["serial_port", "serial_baud", "serial_data_bits", "serial_par
   assert.deepEqual(byKey[key].visible_when, { field: "protocol", one_of: ["serial"] },
     `${key} must show only for serial connections`);
 }
-for (const key of ["rdp_domain", "rdp_resolution", "rdp_certificate_policy", "rdp_clipboard"]) {
+for (const key of ["rdp_domain", "rdp_resolution", "rdp_certificate_policy", "rdp_clipboard", "rdp_interactive_logon"]) {
   assert.deepEqual(byKey[key].visible_when, { field: "protocol", one_of: ["rdp"] },
     `${key} must show only for rdp connections`);
 }
@@ -748,6 +749,7 @@ for (const protocol of options("protocol")) {
   current.visible("rdp_resolution", protocol === "rdp");
   current.visible("rdp_certificate_policy", protocol === "rdp");
   current.visible("rdp_clipboard", protocol === "rdp");
+  current.visible("rdp_interactive_logon", protocol === "rdp");
   // Local shell: only process-level fields, no network endpoint/credentials.
   current.visible("shell", isLocal);
   current.visible("cwd", isLocal);

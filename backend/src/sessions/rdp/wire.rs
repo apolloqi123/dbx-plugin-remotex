@@ -30,6 +30,7 @@ impl std::fmt::Debug for RdpStartRequest {
             .field("width", &self.width)
             .field("height", &self.height)
             .field("use_nla", &self.use_nla)
+            .field("autologon", &self.autologon)
             .field("certificate_policy", &self.certificate_policy)
             .field("clipboard", &self.clipboard)
             .field("reconnect_attempts", &self.reconnect_attempts)
@@ -45,6 +46,21 @@ fn redacted_secret_flag(value: &Option<String>) -> &'static str {
     } else {
         "None"
     }
+}
+
+/// `rdp/start` 是否应把连接表单里保存的密码合并进请求（issue #6）。
+///
+/// 交互式登录（`autologon: Some(false)`）的整个意义就是不向目标机预交凭据：
+/// 用户在 Windows 登录界面自己输入。此时既不合并已存密码，前端也不下发密码，
+/// Client Info 里因此没有密码可泄漏（关 NLA 后密码只受 TLS 保护）。
+pub(crate) fn merges_form_password(autologon: Option<bool>) -> bool {
+    autologon != Some(false)
+}
+
+/// 会话条目的自动登录开关默认值（`rdp/start` 缺省 = true，历史行为）。
+/// 抽成纯函数，避免默认值在 RPC/运行时两处各写一遍后漂移。
+pub(crate) fn resolve_autologon(request: Option<bool>) -> bool {
+    request.unwrap_or(true)
 }
 
 #[derive(Deserialize)]
@@ -71,6 +87,12 @@ pub struct RdpStartRequest {
     pub height: Option<u16>,
     /// NLA (CredSSP) on/off; default true via preferences.
     pub use_nla: Option<bool>,
+    /// 是否让服务端自动登录（Client Info 的 INFO_AUTOLOGON）；默认 true。
+    ///
+    /// 关掉后 Windows 会在登录界面等待用户输入，而不是用本次连接带的凭据
+    /// 静默登录。思路接近 mstsc 关掉 CredSSP 后手动登录 / 以「其他用户」登录
+    /// 那类绕过，但不完全等价，且要求目标机允许非 NLA 连接（见 `merges_form_password`）。
+    pub autologon: Option<bool>,
     /// prompt (default) / strict / accept-temporarily, via preferences.
     pub certificate_policy: Option<String>,
     /// Text clipboard redirection; default true.

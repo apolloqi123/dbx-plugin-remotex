@@ -20,7 +20,7 @@
   "source": "https://github.com/apolloqi123/dbx-plugin-remotex",
   "homepage": "https://github.com/apolloqi123/dbx-plugin-remotex",
   "license": "MIT",
-  "releaseNotes": "Simplified and Traditional Chinese UI now shows the plugin name as 终端远程X; every other locale keeps RemoteX. No functional changes.",
+  "releaseNotes": "SFTP uploads no longer look like they run twice: the row and progress bar follow only the real network bytes, while local buffering/compression shows as a phase label (issue #5). SFTP rows right-align and tighten the size/date/permission columns, and the details icon overlays the permission code on hover instead of reserving width. RDP gains an 'Interactive sign-in' connection option that opens the Windows sign-in screen instead of auto-logon, for hosts that hang on 'Please wait' (issue #6).",
   "localizations": {
     "zh-CN": {
       "name": "终端远程X",
