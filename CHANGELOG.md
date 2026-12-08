@@ -4,6 +4,13 @@
 
 This file records user-facing changes for RemoteX.
 
+## [0.1.6] — 2026-12-08
+
+- 简体和繁体中文界面中，插件名称显示为「终端远程X」；其他语言保持 `RemoteX`。连接入口、工作台与本地终端入口的中文标签同步更新。
+- 无功能变更。
+
+**Simplified and Traditional Chinese UI now shows the plugin name as 终端远程X; every other locale keeps RemoteX. No functional changes.**
+
 ## [0.1.5] — 2026-12-08
 
 - MCP：manifest 新增 `mcp` 贡献并声明 `external_tools: true`。官方 `dbx-mcp` / Cursor 等外部客户端现在能发现 RemoteX 的 16 个工具，并通过 `dbx_plugin_call`（或平铺的 `dbx_remotex__<tool>`）复用 DBX 已保存连接；凭据由宿主注入，工具参数不再需要密码（issue #4）。
