@@ -74,6 +74,8 @@ export interface TerminalInputOptions {
   terminal: () => Terminal | undefined;
   commandMarkerActive: () => boolean;
   pushTerminalCommandHistory: (command: string) => void;
+  /** 回车提交的完整命令（失败命令 AI 排查在无 633 E 帧时用它兜底）。 */
+  onSubmittedCommand?: (command: string) => void;
   showError: (cause: unknown, target?: "terminal" | "sftp") => void;
   isLocalMode: () => boolean;
   isTelnetMode: () => boolean;
@@ -109,6 +111,7 @@ export function useTerminalInput(options: TerminalInputOptions) {
     terminal: terminalGet,
     commandMarkerActive,
     pushTerminalCommandHistory,
+    onSubmittedCommand,
     showError,
     isLocalMode,
     isTelnetMode,
@@ -317,7 +320,10 @@ function captureEnterLine(line: string) {
   if (!extracted) return;
   const { entry, pending } = acceptCommandWithContinuation(pendingContinuation, extracted);
   pendingContinuation = pending;
-  if (entry) pushTerminalCommandHistory(entry);
+  if (entry) {
+    pushTerminalCommandHistory(entry);
+    onSubmittedCommand?.(entry);
+  }
 }
 
 /**

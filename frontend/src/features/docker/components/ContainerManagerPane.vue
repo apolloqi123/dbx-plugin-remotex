@@ -13,7 +13,7 @@
 // sessionId 缺省时列表回落本机 daemon（与容器面板既有语义一致）。
 import { computed, onUnmounted, ref, watch } from "vue";
 import type { ContainerTerminalStateEvent } from "../composables/useContainerTerminal";
-import type { DockerContainer } from "../lib/dockerPanelModel";
+import type { DockerContainer, DockerListView } from "../lib/dockerPanelModel";
 import ContainerListPane from "./ContainerListPane.vue";
 import ContainerDetailPane from "./ContainerDetailPane.vue";
 
@@ -42,9 +42,11 @@ type DetailTab = "logs" | "files" | "terminal" | "monitor";
 const activeTab = ref<DetailTab>("logs");
 /** 首轮自动打开只发生一次：列表首轮非空数据落地后以 logs 打开详情。 */
 const autoOpened = ref(false);
+/** 当前资源页签：镜像/卷/网络是只读列表，不占详情分栏。 */
+const listView = ref<DockerListView>("containers");
 
-/** 详情打开时才占分栏宽度；关闭后列表恢复整宽（内联 flex-basis 100%）。 */
-const detailOpen = computed(() => selected.value !== undefined);
+/** 详情打开且处于容器页签时才占分栏宽度；否则列表恢复整宽。 */
+const detailOpen = computed(() => selected.value !== undefined && listView.value === "containers");
 
 /** 列表占 body 的百分比；拖拽/方向键都会经过同一夹取。 */
 const listWidth = ref(DEFAULT_LIST_WIDTH);
@@ -147,6 +149,7 @@ watch([() => props.sessionId, () => props.connectionId], () => {
   selected.value = undefined;
   activeTab.value = "logs";
   autoOpened.value = false;
+  listView.value = "containers";
 });
 </script>
 
@@ -159,6 +162,7 @@ watch([() => props.sessionId, () => props.connectionId], () => {
           :session-id="sessionId"
           :connection-id="connectionId"
           @select="select"
+          @view="listView = $event"
           @logs="openDetail($event, 'logs')"
           @files="openDetail($event, 'files')"
           @close="emit('close')"
@@ -166,6 +170,7 @@ watch([() => props.sessionId, () => props.connectionId], () => {
       </div>
       <template v-if="selected">
         <div
+          v-show="listView === 'containers'"
           class="container-manager-divider"
           role="separator"
           aria-orientation="vertical"
@@ -176,11 +181,12 @@ watch([() => props.sessionId, () => props.connectionId], () => {
           @pointerdown="startDrag"
           @keydown="onDividerKeydown"
         />
-        <div class="container-manager-detail">
+        <div v-show="listView === 'containers'" class="container-manager-detail">
           <ContainerDetailPane
             :t="t"
             :container="selected"
             :active-tab="activeTab"
+            :hidden="listView !== 'containers'"
             :session-id="sessionId"
             :connection-id="connectionId"
             :can-write="canWrite"

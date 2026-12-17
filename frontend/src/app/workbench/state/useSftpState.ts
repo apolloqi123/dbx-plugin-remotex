@@ -6,8 +6,10 @@ import {
 } from "../../../features/sftp/lib/entries/sftpEntries";
 import type { SftpTypeFilter } from "../../../features/sftp/lib/entries/sftpFileFilters";
 import type { BatchProgressState } from "../../../features/transfers/lib/sftpBatchProgress";
+import type { AiIncomingPrompt } from "../../../features/aiAssistant/lib/types";
 
-type RightPanelView = "sftp" | "metrics";
+/** 右侧栏视图：SFTP / 指标 / AI 助手（三视图互斥）。 */
+export type RightPanelView = "sftp" | "metrics" | "ai";
 
 // 列类型移到 lib/sftpEntries（issue #34：owner/group 属主/属组列，默认关）。
 type SftpSortColumn = "name" | "size" | "modified";
@@ -41,6 +43,19 @@ export function useSftpState(options: { initialPaneOpen: boolean }) {
   // 指标视图不跨重启恢复，避免启动即触发轮询。
   const sftpPaneOpen = ref(options.initialPaneOpen);
   const rightPanelView = ref<RightPanelView>("sftp");
+  // 跨组件投递给 AI 助手的待发送提示词（终端失败命令 AI 排查等），
+  // 面板发送后按 id 消费，避免切换视图/重挂载时重复发送。
+  const aiIncomingPrompt = ref<AiIncomingPrompt | null>(null);
+  let aiIncomingPromptSeq = 0;
+  function queueAiIncomingPrompt(text: string, targetKey = "") {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    aiIncomingPromptSeq += 1;
+    aiIncomingPrompt.value = { id: aiIncomingPromptSeq, text: trimmed, targetKey };
+  }
+  function consumeAiIncomingPrompt(id: number) {
+    if (aiIncomingPrompt.value?.id === id) aiIncomingPrompt.value = null;
+  }
   // 容器管理分屏：终端列底部的独立分屏，与右侧栏开合/视图完全解耦；
   // 关闭即卸载停轮询，不跨重启恢复（不落盘）。
   const dockerPaneOpen = ref(false);
@@ -78,6 +93,9 @@ export function useSftpState(options: { initialPaneOpen: boolean }) {
     sftpTreePane,
     sftpPaneOpen,
     rightPanelView,
+    aiIncomingPrompt,
+    queueAiIncomingPrompt,
+    consumeAiIncomingPrompt,
     dockerPaneOpen,
     sftpViewActive,
     sftpViewVisible,

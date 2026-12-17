@@ -1,10 +1,9 @@
 import { nextTick, type Ref } from "vue";
 import type { SshWorkbenchPaneOrder } from "../../lib/workbenchLayout";
-
-type RightPanelView = "sftp" | "metrics";
+import type { RightPanelView } from "../state/useSftpState";
 
 /**
- * 工作台右侧栏两视图（SFTP/指标）与终端列底部容器分屏的开关语义：
+ * 工作台右侧栏三视图（SFTP/指标/AI 助手）与终端列底部容器分屏的开关语义：
  * 视图本体由各自 composable/组件承载，这里只做互斥、可用性门与
  * 布局偏好落盘（persistState）/重排 fit 调度。
  *
@@ -45,9 +44,11 @@ export function useWorkbenchPanels(options: {
   }
 
   function openRightPanel(view: RightPanelView) {
-    // SFTP/指标仅在 SSH 工作台可用；容器分屏连本机 daemon 也能打开。
+    // SFTP 仅在 SSH 工作台可用；指标要求已连接；AI 助手 SSH/本地 shell 都可用
+    // （执行目标 = 当前工作台会话），三者都不适用于纯画布会话。
     if (view === "sftp" && (localUiMode.value || isRemoteDesktopConnection())) return;
     if (view === "metrics" && (!connected.value || isRemoteDesktopConnection())) return;
+    if (view === "ai" && isRemoteDesktopConnection()) return;
     if (view !== "metrics" && metricsOpen()) closeMetrics();
     rightPanelView.value = view;
     sftpPaneOpen.value = true;
@@ -73,6 +74,11 @@ export function useWorkbenchPanels(options: {
     else openRightPanel("metrics");
   }
 
+  function toggleAiPanel() {
+    if (sftpPaneOpen.value && rightPanelView.value === "ai") closeRightPanel();
+    else openRightPanel("ai");
+  }
+
   /** 容器分屏开关：独立于右侧栏；每次打开回到默认比例（不落盘）。 */
   function toggleDockerPane() {
     if (isRemoteDesktopConnection()) return;
@@ -95,6 +101,7 @@ export function useWorkbenchPanels(options: {
     closeRightPanel,
     toggleSftpPane,
     toggleMetricsPanel,
+    toggleAiPanel,
     toggleDockerPane,
     closeDockerPane,
   };

@@ -50,7 +50,7 @@ const {
   selectTreeEntry, sendBatchCommand, sendSudoRefresh, session, setDirectoryTracking,
   setMetricsProcessSort, sftpDragDropTarget, sftpPaneOpen, sftpSearchDraft, sftpTypeFilter,
   showFileMenu, showNotice, sidePanelMetrics, sidePanelSftp,
-  sidePanelShell, splitTerminalFont, splitTerminalPane, splitTerminalTheme, startDividerDrag,
+  rightPanelView, sidePanelAi, sidePanelShell, splitTerminalFont, splitTerminalPane, splitTerminalTheme, startDividerDrag,
   startDockerDividerDrag, startEditorDividerDrag, submitPathInput, t, terminal, terminalBasis,
   terminalHasSplit, terminalLayout, terminalMenuOpen, terminalStackRef, terminalTransferBusy,
   toggleBatchQuickPopover, toggleBatchTargetId, toggleBatchTargetsPopover, toggleBookmarksMenu, toggleDisksDensity, toggleNicsDensity,
@@ -272,7 +272,7 @@ function dockerTerminalStateEvents(
       </section>
 
       <div
-        v-if="sftpPaneOpen && !isRdpConnection && !isVncConnection && !localUiMode"
+        v-if="sftpPaneOpen && !isRdpConnection && !isVncConnection && (rightPanelView === 'ai' || !localUiMode)"
         class="divider"
         role="separator"
         :aria-orientation="paneLayout.direction === 'column' ? 'horizontal' : 'vertical'"
@@ -307,6 +307,7 @@ function dockerTerminalStateEvents(
         :shell="sidePanelShell"
         :sftp="sidePanelSftp"
         :metrics="sidePanelMetrics"
+        :ai="sidePanelAi"
         @focus-pane="focusSftpPaneOnPointerDown"
         @sftp-paste="onSftpClipboardPaste"
         @sftp-drag-enter="onSftpDragEnter"

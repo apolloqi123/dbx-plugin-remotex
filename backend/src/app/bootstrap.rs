@@ -104,6 +104,7 @@ impl Plugin {
             pending_ssh_session_closes: Arc::new(std::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )),
+            ai: crate::features::ai_assistant::AiAssistantRuntime::shared(),
             lifecycle_grace_seq: AtomicU64::new(0),
             tasks: Arc::new(crate::features::automation::task_provider::TaskProvider::new()),
         })

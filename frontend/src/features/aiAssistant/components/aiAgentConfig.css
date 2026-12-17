@@ -1,0 +1,326 @@
+/* 本机 Agent (ACP) 配置对话框样式（类名统一 ai-config-* 前缀，避免全局泄漏）。 */
+.ai-config-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, #000 52%, transparent);
+  padding: 20px;
+}
+.ai-config-dialog {
+  display: flex;
+  width: min(760px, 94vw);
+  max-height: min(86vh, 760px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 22px 60px color-mix(in srgb, #000 45%, transparent);
+  outline: none;
+}
+.ai-config-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 10px;
+}
+.ai-config-head-text h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.ai-config-head-text p {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ai-config-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.ai-config-icon:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+  color: var(--foreground);
+}
+.ai-config-icon.is-danger:hover:not(:disabled) {
+  color: var(--destructive, #e5484d);
+}
+.ai-config-body {
+  overflow-y: auto;
+  padding: 0 20px 16px;
+}
+.ai-config-stats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  padding: 8px 0 10px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.ai-config-redetect {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--foreground);
+  padding: 4px 7px;
+  font-size: 12px;
+}
+.ai-config-redetect:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+.ai-config-row {
+  border-bottom: 1px solid var(--border);
+  padding: 14px 0;
+}
+.ai-config-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ai-config-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+.ai-config-badge {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 6px;
+  color: var(--muted-foreground);
+  font-size: 9px;
+}
+.ai-config-row-right {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+.ai-config-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ai-config-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.ai-config-status.is-ready {
+  color: #3f9d63;
+}
+.ai-config-status.is-missing-adapter {
+  color: #c98a1e;
+}
+.ai-config-status.is-missing {
+  color: var(--muted-foreground);
+}
+.ai-config-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+  margin: 6px 0 10px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.ai-config-command-text {
+  font-family: var(--mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+}
+.ai-config-version {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+.ai-config-install {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--foreground) 3%, transparent);
+  padding: 8px 10px;
+}
+.ai-config-install code {
+  min-width: 0;
+  overflow-x: auto;
+  color: var(--foreground);
+  font-family: var(--mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+.ai-config-prompt {
+  margin-right: 4px;
+  color: var(--muted-foreground);
+}
+.ai-config-copy {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  padding: 4px 6px;
+  font-size: 11px;
+}
+.ai-config-copy:hover {
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  color: var(--foreground);
+}
+.ai-config-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ai-config-default,
+.ai-config-verify {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--foreground);
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.ai-config-default {
+  border-color: color-mix(in srgb, #3f9d63 55%, var(--border));
+  color: #3f9d63;
+}
+.ai-config-default:hover:not(:disabled) {
+  background: color-mix(in srgb, #3f9d63 12%, transparent);
+}
+.ai-config-default:disabled,
+.ai-config-default.is-default {
+  border-color: color-mix(in srgb, #3f9d63 35%, var(--border));
+  background: color-mix(in srgb, #3f9d63 10%, transparent);
+  opacity: 0.9;
+}
+.ai-config-verify:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+.ai-config-verify:disabled,
+.ai-config-copy:disabled,
+.ai-config-redetect:disabled,
+.ai-config-add-button:disabled {
+  opacity: 0.55;
+}
+.ai-config-verify-result {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.ai-config-verify-result.is-ok {
+  color: #3f9d63;
+}
+.ai-config-verify-result.is-fail {
+  color: var(--destructive, #e5484d);
+}
+.ai-config-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 0 8px;
+}
+.ai-config-add input {
+  min-width: 0;
+  flex: 1 1 140px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--foreground) 3%, transparent);
+  color: var(--foreground);
+  padding: 7px 9px;
+  font-size: 12px;
+  outline: none;
+}
+.ai-config-add input:focus {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+}
+.ai-config-add-button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--foreground);
+  padding: 7px 12px;
+  font-size: 12px;
+}
+.ai-config-add-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+.ai-config-error {
+  margin: 4px 0 6px;
+  color: var(--destructive, #e5484d);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.ai-config-model-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 8px 0 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.ai-config-model-hint svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+.ai-config-dialog .spinning {
+  animation: ai-config-spin 0.9s linear infinite;
+}
+@keyframes ai-config-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ai-config-stats-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ai-config-scope {
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+}

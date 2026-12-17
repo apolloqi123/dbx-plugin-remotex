@@ -138,6 +138,8 @@ export interface WorkbenchToolbarActions
   toggleForwardsMenu(): void;
   applyAgentMode(mode: AgentTerminalMode): void;
   toggleMetricsPanel(): void;
+  /** 右侧栏 AI 助手面板开关（SSH 与本地 shell 都可用）。 */
+  toggleAiPanel(): void;
   openAuditLog(): void;
   toggleTransferPanel(): void;
   showTransferHistoryMenu(event: MouseEvent, entry: TransferHistoryEntry): void;

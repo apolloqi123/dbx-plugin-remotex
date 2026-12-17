@@ -5,12 +5,13 @@ import { useWorkbenchPanels } from "./composables/useWorkbenchPanels";
 import { useLayoutState } from "./state/useLayoutState";
 import workspaceSource from "../components/WorkbenchWorkspace.vue?raw";
 import type { SshWorkbenchPaneOrder } from "../lib/workbenchLayout";
+import type { RightPanelView } from "./state/useSftpState";
 
 function options() {
   return {
     paneOrder: ref<SshWorkbenchPaneOrder>("terminal-left"),
     sftpPaneOpen: ref(true),
-    rightPanelView: ref<"sftp" | "metrics">("sftp"),
+    rightPanelView: ref<RightPanelView>("sftp"),
     dockerPaneOpen: ref(false),
     localUiMode: ref(false),
     isRdpConnection: ref(false),
@@ -46,6 +47,36 @@ describe("workbench panels", () => {
     panels.closeRightPanel();
     expect(input.dockerPaneOpen.value).toBe(true);
     expect(input.sftpPaneOpen.value).toBe(false);
+  });
+
+  it("toggles the AI panel and allows it in local shell mode", () => {
+    const input = options();
+    input.sftpPaneOpen.value = false;
+    const panels = useWorkbenchPanels(input);
+    panels.toggleAiPanel();
+    expect(input.rightPanelView.value).toBe("ai");
+    expect(input.sftpPaneOpen.value).toBe(true);
+    panels.toggleAiPanel();
+    expect(input.sftpPaneOpen.value).toBe(false);
+
+    const local = options();
+    local.localUiMode.value = true;
+    local.sftpPaneOpen.value = false;
+    useWorkbenchPanels(local).toggleAiPanel();
+    expect(local.rightPanelView.value).toBe("ai");
+    expect(local.sftpPaneOpen.value).toBe(true);
+  });
+
+  it("refuses to open the AI panel for remote desktop connections", () => {
+    const rdp = options();
+    rdp.isRdpConnection.value = true;
+    useWorkbenchPanels(rdp).toggleAiPanel();
+    expect(rdp.rightPanelView.value).toBe("sftp");
+
+    const vnc = options();
+    vnc.isVncConnection.value = true;
+    useWorkbenchPanels(vnc).openRightPanel("ai");
+    expect(vnc.rightPanelView.value).toBe("sftp");
   });
 
   it("refuses to open the container pane for RDP connections", () => {

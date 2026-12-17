@@ -12,7 +12,8 @@ RPC/事件契约以 `docs/architecture/PROTOCOL.zh-CN.md` 的「Docker 管理面
 | 文件 | 职责 | 边界 |
 | --- | --- | --- |
 | `ContainerManagerPane.vue` | 页面外壳：列表/详情分栏的打开时机与可拖拽分隔条（无独立标题行，关闭入口在列表页头） | 首轮列表非空时自动以 Logs 打开详情；持有选中容器、页签状态与列表宽度（30%，夹取 25–70%） |
-| `ContainerListPane.vue` | 容器列表：10s 轮询、3 连败暂停、动作菜单、kill/rm 确认、引擎设置 | 轮询与 needsSudo 逻辑在 `dockerPanelModel` / `dockerActions` / `useDockerContainers` |
+| `ContainerListPane.vue` | 资源列表：10s 轮询、3 连败暂停、搜索/筛选、kill/rm 确认、引擎设置 | 切换非容器页签时通过 `view` 事件让父组件隐藏容器详情；轮询、搜索排序与 needsSudo 逻辑在 `dockerPanelModel` / `dockerActions` / `useDockerContainers` |
+| `DockerResourceTabs.vue` / `DockerListToolbar.vue` / `DockerResourceList.vue` / `DockerContainerRow.vue` | 图标+名称资源页签（容器/镜像/卷/网络）、搜索/筛选/刷新工具栏、只读资源表格、单个容器行与行操作菜单 | 只渲染与转发事件；纯逻辑与搜索排序在 `dockerPanelModel` |
 | `ContainerDetailPane.vue` | 选中容器详情与页签容器 | 只渲染，不订阅全局事件 |
 | `ContainerLogsTab.vue` | 日志视图：滚动容器、跟随按钮、tail 选择、清空、结束态/sudo 重试 | 行缓冲与 follow 判定在 `lib/dockerLogBuffer`，流生命周期在 `useDockerLogStream` |
 | `ContainerFilesTab.vue` | 文件浏览：面包屑/上一级/刷新、条目详情、下载/上传、覆盖确认、进度/取消 | 路径运算在 `lib/dockerFilePaths`，浏览在 `useContainerFiles`，传输编排在 `useContainerFileTransfer` |
@@ -39,6 +40,7 @@ Composable/lib：
 
 ## 列表/详情分栏
 
+- **资源页签与搜索**：列表页头下有容器/镜像/卷/网络四个图标+名称页签（不显示数量）。容器仍走 `docker/list` 单次 `ps` 快速轮询，搜索框与筛选/刷新嵌在 Docker 标题栏；镜像/卷/网络首次切到对应页签时通过独立 RPC `docker/resources` 按需加载并缓存，搜索框/刷新位于页签下方整行工具栏，表格按仓库标签/ID/大小/时间、名称/驱动/挂载点/范围等列对齐。搜索对四类资源通用，多词 AND，按「名字精确 > 前缀 > 词首 > 子串 > 镜像 > 启动命令/端口/状态」的相关度降序排序，同分保持服务端顺序，切页签会清空搜索词。镜像/卷/网络是只读列表，不占详情分栏；浏览非容器页签时列表选中与搜索互不影响，详情隐藏并暂停日志/监控（终端会话保留）。
 - **默认列表 + 日志左右分栏**：首轮非空数据落地后自动选中第一个 `running`
   容器（否则第一个），详情以 `Logs` 页签打开并立即开始跟随日志。列表为空或
   加载中时只渲染列表（整宽）。

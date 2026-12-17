@@ -1,6 +1,6 @@
 // Docker 面板纯逻辑：RPC 载荷归一、状态徽标 class、「在终端打开」命令拼装、
-// 动作文案 key 与超时/轮询常量。与 dockerActions/dockerRowMenu 同风格：无 Vue
-// 依赖，面板/composable 共用，假数据即可单测。
+// 动作文案 key 与超时/轮询常量、以及带相关度排序的资源搜索。与
+// dockerActions/dockerRowMenu 同风格：无 Vue 依赖，面板/composable 共用。
 import type { DockerActionName, DockerActionTarget } from "./dockerActions";
 
 export interface DockerContainer {
@@ -11,6 +11,46 @@ export interface DockerContainer {
   status: string;
   ports: string;
   createdAt: string;
+  command: string;
+}
+
+export interface DockerImage {
+  id: string;
+  repository: string;
+  tag: string;
+  size: string;
+  createdAt: string;
+}
+
+export interface DockerVolume {
+  name: string;
+  driver: string;
+  mountpoint: string;
+  scope: string;
+}
+
+export interface DockerNetwork {
+  id: string;
+  name: string;
+  driver: string;
+  scope: string;
+}
+
+export type DockerListView = "containers" | "images" | "volumes" | "networks";
+
+export interface DockerListData {
+  available: boolean;
+  needsSudo: boolean;
+  containers: DockerContainer[];
+  images: DockerImage[];
+  volumes: DockerVolume[];
+  networks: DockerNetwork[];
+}
+
+export interface DockerResourcesData {
+  images: DockerImage[];
+  volumes: DockerVolume[];
+  networks: DockerNetwork[];
 }
 
 export interface DockerInspectSummary {
@@ -39,33 +79,98 @@ export const ACTION_LABEL_KEYS: Record<DockerActionName, string> = {
 export const POLL_MS = 10_000;
 export const POLL_MAX_FAILURES = 3;
 export const LIST_TIMEOUT_MS = 20_000;
+export const RESOURCES_TIMEOUT_MS = 30_000;
 export const LOGS_TIMEOUT_MS = 35_000;
 export const ACTION_TIMEOUT_MS = 70_000;
 export const TAIL_OPTIONS = ["100", "200", "500", "1000"] as const;
 
-export function dockerListPayload(raw: unknown): { available: boolean; needsSudo: boolean; containers: DockerContainer[] } {
+function stringField(entry: Record<string, unknown>, key: string): string {
+  return typeof entry[key] === "string" ? (entry[key] as string) : "";
+}
+
+function objectRows(raw: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object");
+}
+
+function parseImages(raw: unknown): DockerImage[] {
+  const images: DockerImage[] = [];
+  for (const entry of objectRows(raw)) {
+    const id = stringField(entry, "id");
+    if (!id) continue;
+    images.push({
+      id,
+      repository: stringField(entry, "repository"),
+      tag: stringField(entry, "tag"),
+      size: stringField(entry, "size"),
+      createdAt: stringField(entry, "createdAt"),
+    });
+  }
+  return images;
+}
+
+function parseVolumes(raw: unknown): DockerVolume[] {
+  const volumes: DockerVolume[] = [];
+  for (const entry of objectRows(raw)) {
+    const name = stringField(entry, "name");
+    if (!name) continue;
+    volumes.push({
+      name,
+      driver: stringField(entry, "driver"),
+      mountpoint: stringField(entry, "mountpoint"),
+      scope: stringField(entry, "scope"),
+    });
+  }
+  return volumes;
+}
+
+function parseNetworks(raw: unknown): DockerNetwork[] {
+  const networks: DockerNetwork[] = [];
+  for (const entry of objectRows(raw)) {
+    const id = stringField(entry, "id");
+    if (!id) continue;
+    networks.push({
+      id,
+      name: stringField(entry, "name"),
+      driver: stringField(entry, "driver"),
+      scope: stringField(entry, "scope"),
+    });
+  }
+  return networks;
+}
+
+export function dockerResourcesPayload(raw: unknown): DockerResourcesData {
   const record = (raw ?? {}) as Record<string, unknown>;
-  const rows = Array.isArray(record.containers) ? record.containers : [];
+  return {
+    images: parseImages(record.images),
+    volumes: parseVolumes(record.volumes),
+    networks: parseNetworks(record.networks),
+  };
+}
+
+export function dockerListPayload(raw: unknown): DockerListData {
+  const record = (raw ?? {}) as Record<string, unknown>;
   const containers: DockerContainer[] = [];
-  for (const row of rows) {
-    if (!row || typeof row !== "object") continue;
-    const entry = row as Record<string, unknown>;
-    const id = typeof entry.id === "string" ? entry.id : "";
+  for (const entry of objectRows(record.containers)) {
+    const id = stringField(entry, "id");
     if (!id) continue;
     containers.push({
       id,
-      name: typeof entry.name === "string" ? entry.name : "",
-      image: typeof entry.image === "string" ? entry.image : "",
-      state: typeof entry.state === "string" ? entry.state : "",
-      status: typeof entry.status === "string" ? entry.status : "",
-      ports: typeof entry.ports === "string" ? entry.ports : "",
-      createdAt: typeof entry.createdAt === "string" ? entry.createdAt : "",
+      name: stringField(entry, "name"),
+      image: stringField(entry, "image"),
+      state: stringField(entry, "state"),
+      status: stringField(entry, "status"),
+      ports: stringField(entry, "ports"),
+      createdAt: stringField(entry, "createdAt"),
+      command: stringField(entry, "command"),
     });
   }
+  const resources = dockerResourcesPayload(record);
   return {
     available: record.available === true,
     needsSudo: record.needsSudo === true,
     containers,
+    ...resources,
   };
 }
 
@@ -83,6 +188,19 @@ export function dockerStateClass(state: string): string {
 
 export function isDockerContainerRunning(container: Pick<DockerContainer, "state">): boolean {
   return container.state === "running";
+}
+
+export function shortDockerId(id: string): string {
+  return id.replace(/^sha256:/, "").slice(0, 12);
+}
+
+export function dockerImageDisplayName(image: Pick<DockerImage, "repository" | "tag">, danglingLabel: string): string {
+  const repository = image.repository.trim();
+  const tag = image.tag.trim();
+  const hasRepository = repository !== "" && repository !== "<none>";
+  const hasTag = tag !== "" && tag !== "<none>";
+  if (!hasRepository) return hasTag ? tag : danglingLabel;
+  return hasTag ? `${repository}:${tag}` : repository;
 }
 
 /**
@@ -133,25 +251,98 @@ function isSubsequence(haystack: string, needle: string): boolean {
   return true;
 }
 
-/** 名字/镜像/ID 三个标识字段允许子序列模糊；状态/端口/状态文案只做子串。 */
-const FUZZY_FIELDS: ReadonlyArray<keyof DockerContainer> = ["name", "id", "image"];
-const SUBSTRING_FIELDS: ReadonlyArray<keyof DockerContainer> = ["name", "id", "image", "state", "status", "ports"];
+interface SearchField {
+  value: string;
+  /** 字段优先级基数：同一种命中形态下，名字 > 镜像 > 命令 > 状态。 */
+  base: number;
+  fuzzy?: boolean;
+}
+
+const TOKEN_BOUNDARY = /[-_.:/@\s|,]/;
+
+/** 词首命中：`nacos` 命中 `my-nacos`/`nacos-server`，但不把任意中段当高优先。 */
+function hasTokenBoundaryMatch(value: string, term: string): boolean {
+  let index = value.indexOf(term);
+  while (index !== -1) {
+    if (index === 0 || TOKEN_BOUNDARY.test(value[index - 1] ?? "")) return true;
+    index = value.indexOf(term, index + 1);
+  }
+  return false;
+}
 
 /**
- * 容器搜索：空白分隔的多个词按 AND 组合（`web 8080` 同时命中名字与端口），
- * 大小写不敏感；标识字段先子串后字符子序列（`wng` → `web-nginx`）。
- * 空查询视为全部命中。
+ * 非模糊命中按字段优先级分带：base*10 + 形态分（精确 > 前缀 > 词首 > 子串），
+ * 所以名字的连续命中高于镜像/ID/命令的任意连续命中；模糊子序列只是兜底，
+ * 仅记 base+1，不越过其它字段的精确/子串命中。
+ */
+function scoreValue(raw: string, term: string, base: number, fuzzy: boolean): number {
+  if (!raw) return 0;
+  const value = raw.toLowerCase();
+  const prioritized = base * 10;
+  if (value === term) return prioritized + 10;
+  if (value.startsWith(term)) return prioritized + 8;
+  if (hasTokenBoundaryMatch(value, term)) return prioritized + 7;
+  if (value.includes(term)) return prioritized + 5;
+  if (fuzzy && isSubsequence(value, term)) return base + 1;
+  return 0;
+}
+
+function searchTerms(query: string): string[] {
+  return query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+function scoreFields(fields: SearchField[], terms: string[]): number {
+  let total = 0;
+  for (const term of terms) {
+    let best = 0;
+    for (const field of fields) {
+      const score = scoreValue(field.value, term, field.base, field.fuzzy === true);
+      if (score > best) best = score;
+    }
+    if (best === 0) return 0;
+    total += best;
+  }
+  return total;
+}
+
+/** 按相关度降序排序；同分保持服务端返回顺序，结果稳定。 */
+function rankedSearch<T>(rows: T[], query: string, fieldsOf: (row: T) => SearchField[]): T[] {
+  const terms = searchTerms(query);
+  if (!terms.length) return rows;
+  const scored: { row: T; index: number; score: number }[] = [];
+  rows.forEach((row, index) => {
+    const score = scoreFields(fieldsOf(row), terms);
+    if (score > 0) scored.push({ row, index, score });
+  });
+  scored.sort((left, right) => right.score - left.score || left.index - right.index);
+  return scored.map((entry) => entry.row);
+}
+
+function containerFields(container: DockerContainer): SearchField[] {
+  return [
+    { value: container.name, base: 100, fuzzy: true },
+    { value: container.image, base: 60, fuzzy: true },
+    { value: container.id, base: 50, fuzzy: true },
+    { value: container.command, base: 35 },
+    { value: container.ports, base: 20 },
+    { value: container.state, base: 20 },
+    { value: container.status, base: 15 },
+  ];
+}
+
+function containerScore(container: DockerContainer, query: string): number {
+  const terms = searchTerms(query);
+  if (!terms.length) return 1;
+  return scoreFields(containerFields(container), terms);
+}
+
+/**
+ * 容器搜索：空白分隔词按 AND；名字/镜像/ID/启动命令/端口/状态都参与匹配，
+ * 但按名字精确、前缀、词首、子串、镜像、命令、状态的优先级打分排序——
+ * 搜索 `nacos` 时名叫 `nacos` 的容器一定排在只有命令含 `nacos` 的容器前面。
  */
 export function containerMatchesQuery(container: DockerContainer, query: string): boolean {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!terms.length) return true;
-  const substringFields = SUBSTRING_FIELDS.map((key) => container[key].toLowerCase());
-  const fuzzyFields = FUZZY_FIELDS.map((key) => container[key].toLowerCase());
-  return terms.every(
-    (term) =>
-      substringFields.some((field) => field.includes(term)) ||
-      fuzzyFields.some((field) => isSubsequence(field, term)),
-  );
+  return containerScore(container, query) > 0;
 }
 
 /**
@@ -162,15 +353,71 @@ export function dockerListSignature(
   available: boolean,
   needsSudo: boolean,
   containers: DockerContainer[],
+  images: DockerImage[] = [],
+  volumes: DockerVolume[] = [],
+  networks: DockerNetwork[] = [],
 ): string {
   const rows = containers.map((container) =>
-    [container.id, container.name, container.image, container.state, container.status, container.ports, container.createdAt].join("\u0000"),
+    [
+      container.id,
+      container.name,
+      container.image,
+      container.state,
+      container.status,
+      container.ports,
+      container.createdAt,
+      container.command,
+    ].join("\u0000"),
   );
-  return `${available ? 1 : 0}${needsSudo ? 1 : 0}${rows.join("\u0001")}`;
+  const imageRows = images.map((image) =>
+    [image.id, image.repository, image.tag, image.size, image.createdAt].join("\u0000"),
+  );
+  const volumeRows = volumes.map((volume) =>
+    [volume.name, volume.driver, volume.mountpoint, volume.scope].join("\u0000"),
+  );
+  const networkRows = networks.map((network) =>
+    [network.id, network.name, network.driver, network.scope].join("\u0000"),
+  );
+  return [
+    available ? 1 : 0,
+    needsSudo ? 1 : 0,
+    rows.join("\u0001"),
+    imageRows.join("\u0001"),
+    volumeRows.join("\u0001"),
+    networkRows.join("\u0001"),
+  ].join("\u0002");
 }
 
 /** 在已按状态筛出的列表上叠加搜索；空查询原样返回（同一引用）。 */
 export function searchContainers(containers: DockerContainer[], query: string): DockerContainer[] {
-  if (!query.trim()) return containers;
-  return containers.filter((container) => containerMatchesQuery(container, query));
+  return rankedSearch(containers, query, containerFields);
+}
+
+export function searchImages(images: DockerImage[], query: string): DockerImage[] {
+  return rankedSearch(images, query, (image) => [
+    { value: `${image.repository}:${image.tag}`, base: 100, fuzzy: true },
+    { value: image.repository, base: 95, fuzzy: true },
+    { value: image.tag, base: 80 },
+    { value: image.id, base: 60, fuzzy: true },
+    { value: image.size, base: 20 },
+    { value: image.createdAt, base: 10 },
+  ]);
+}
+
+export function searchVolumes(volumes: DockerVolume[], query: string): DockerVolume[] {
+  return rankedSearch(volumes, query, (volume) => [
+    { value: volume.name, base: 100, fuzzy: true },
+    { value: volume.mountpoint, base: 45 },
+    { value: volume.driver, base: 25 },
+    { value: volume.scope, base: 15 },
+  ]);
+}
+
+export function searchNetworks(networks: DockerNetwork[], query: string): DockerNetwork[] {
+  return rankedSearch(networks, query, (network) => [
+    { value: network.name, base: 100, fuzzy: true },
+    { value: network.id, base: 60, fuzzy: true },
+    { value: network.driver, base: 25 },
+    { value: network.scope, base: 15 },
+  ]);
 }

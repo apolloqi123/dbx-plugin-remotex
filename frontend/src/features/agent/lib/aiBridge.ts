@@ -29,6 +29,11 @@ export function aiCompletionAvailable(api: DbxPluginApiLike | undefined | null):
   return api?.capabilities?.aiCompletion === true;
 }
 
+/** 模型发现能力位（host.ai.listProviders / host.ai.discoverModels 可调）。 */
+export function aiModelDiscoveryAvailable(api: DbxPluginApiLike | undefined | null): boolean {
+  return api?.capabilities?.aiModelDiscovery === true;
+}
+
 /** 推荐位能力位（host.ai.setRecommendations/clearRecommendations 可调）。 */
 export function aiRecommendationsAvailable(api: DbxPluginApiLike | undefined | null): boolean {
   return api?.capabilities?.aiRecommendations === true;
@@ -41,15 +46,47 @@ export interface AiModelRow {
   isDefault: boolean;
 }
 
-/** 已配置的 API 模型列表：宿主桥已白名单过滤，这里再投影一次（纵深防御，
- *  防适配器泄漏 config 对象的 endpoint/headers 等字段）。 */
-export async function listAiModels(api: DbxPluginApiLike): Promise<AiModelRow[]> {
-  const rows = await api.request<unknown>("host.ai.listModels");
+/** 一个 API 提供商配置（`host.ai.listProviders`，含尚未配置模型/手动输入的）。 */
+export interface AiProviderRow {
+  configId: string;
+  name: string;
+}
+
+function projectModelRows(rows: unknown): AiModelRow[] {
   if (!Array.isArray(rows)) return [];
   return rows
     .filter((row): row is Record<string, unknown> => !!row && typeof row === "object")
     .filter((row) => typeof row.configId === "string" && typeof row.model === "string")
-    .map((row) => ({ configId: row.configId as string, name: typeof row.name === "string" ? row.name : "", model: row.model as string, isDefault: row.isDefault === true }));
+    .map((row) => ({
+      configId: row.configId as string,
+      name: typeof row.name === "string" ? row.name : "",
+      model: row.model as string,
+      isDefault: row.isDefault === true,
+    }));
+}
+
+/** 已配置的 API 模型列表：宿主桥已白名单过滤，这里再投影一次（纵深防御，
+ *  防适配器泄漏 config 对象的 endpoint/headers 等字段）。 */
+export async function listAiModels(api: DbxPluginApiLike): Promise<AiModelRow[]> {
+  return projectModelRows(await api.request<unknown>("host.ai.listModels"));
+}
+
+/** API 提供商配置列表（模型发现入口；要求 capabilities.aiModelDiscovery）。 */
+export async function listAiProviders(api: DbxPluginApiLike): Promise<AiProviderRow[]> {
+  const rows = await api.request<unknown>("host.ai.listProviders");
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((row): row is Record<string, unknown> => !!row && typeof row === "object")
+    .filter((row) => typeof row.configId === "string" && row.configId.trim().length > 0)
+    .map((row) => ({
+      configId: row.configId as string,
+      name: typeof row.name === "string" && row.name ? row.name : (row.configId as string),
+    }));
+}
+
+/** 按提供商配置发现可用模型（凭据由宿主持有；失败原样上抛由调用方降级）。 */
+export async function discoverAiModels(api: DbxPluginApiLike, configId: string): Promise<AiModelRow[]> {
+  return projectModelRows(await api.request<unknown>("host.ai.discoverModels", { configId }));
 }
 
 /** 挑默认模型：isDefault 优先，否则首个；空表 null（调用方回退面板）。 */

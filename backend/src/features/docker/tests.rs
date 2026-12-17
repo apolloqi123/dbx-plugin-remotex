@@ -138,6 +138,141 @@ fn list_collectors_carry_the_legacy_fallback_arm() {
 }
 
 #[test]
+fn container_row_carries_command_and_lists_resources() {
+    let output = "\
+DBXDOCKER_PROBE
+docker-found
+daemon-ok
+DBXDOCKER_PS
+d4a7c9f1e2b3\tweb-nginx\tnginx:1.27\trunning\tUp 3 days\t0.0.0.0:8080->80/tcp\t2026-09-01 08:15:04 +0000 UTC\tnginx -g 'daemon off;'
+DBXDOCKER_IMAGES
+sha256:aaa\tnginx\t1.27\t187MB\t2026-09-01 08:15:04 +0000 UTC
+sha256:bbb\t<none>\t<none>\t12MB\t2026-09-02 09:00:00 +0000 UTC
+DBXDOCKER_VOLUMES
+pgdata\tlocal\t/var/lib/docker/volumes/pgdata/_data\tlocal
+DBXDOCKER_NETWORKS
+1a2b3c4d5e6f\tbridge\tbridge\tlocal
+";
+    let payload = list_payload(output);
+    assert_eq!(
+        payload["containers"][0]["command"],
+        "nginx -g 'daemon off;'"
+    );
+    let images = payload["images"].as_array().unwrap();
+    assert_eq!(images.len(), 2);
+    assert_eq!(images[0]["repository"], "nginx");
+    assert_eq!(images[0]["tag"], "1.27");
+    assert_eq!(images[0]["size"], "187MB");
+    assert_eq!(images[1]["repository"], "<none>");
+    let volumes = payload["volumes"].as_array().unwrap();
+    assert_eq!(volumes.len(), 1);
+    assert_eq!(volumes[0]["name"], "pgdata");
+    assert_eq!(
+        volumes[0]["mountpoint"],
+        "/var/lib/docker/volumes/pgdata/_data"
+    );
+    let networks = payload["networks"].as_array().unwrap();
+    assert_eq!(networks.len(), 1);
+    assert_eq!(networks[0]["name"], "bridge");
+    assert_eq!(networks[0]["driver"], "bridge");
+}
+
+#[test]
+fn legacy_and_malformed_resource_rows_degrade_gracefully() {
+    // Outputs without the new markers keep the old container-only contract.
+    let old = list_payload(LIST_FIXTURE_WITH_ROWS);
+    assert!(old["images"].as_array().unwrap().is_empty());
+    assert!(old["volumes"].as_array().unwrap().is_empty());
+    assert!(old["networks"].as_array().unwrap().is_empty());
+    assert!(parse_images_section("only-two\tcols\n").is_empty());
+    assert!(parse_volumes_section("\tlocal\t/mnt\tlocal\n").is_empty());
+    assert!(parse_networks_section("bad row\n").is_empty());
+    // Trailing columns dropped by an older CLI still yield usable rows.
+    let images = parse_images_section("sha256:aaa\tnginx\t1.27\t187MB\n");
+    assert_eq!(images[0].size, "187MB");
+    assert_eq!(images[0].created_at, "");
+    let volumes = parse_volumes_section("pgdata\tlocal\n");
+    assert_eq!(volumes[0].mountpoint, "");
+    let networks = parse_networks_section("1a2b3c4d5e6f\tbridge\n");
+    assert_eq!(networks[0].driver, "");
+}
+
+#[test]
+fn command_is_json_decoded_and_ps_row_detection_ignores_stderr() {
+    let command = "sh -c \"echo\tTab\nLine\"";
+    let row = format!(
+        "d4a7c9f1e2b3\tweb\tnginx:1.27\trunning\tUp\tnone\t2026-09-01\t{}",
+        serde_json::to_string(command).unwrap()
+    );
+    let rows = parse_ps_section(&row);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].command, command);
+    // Combined stderr from an old-CLI template error has no tab-separated row.
+    assert!(!has_ps_rows(
+        "template: :1:24: executing \"\" at <.State>: can't evaluate field State\n"
+    ));
+    assert!(has_ps_rows(
+        "d4a7c9f1e2b3\tweb\tnginx:1.27\trunning\tUp\tnone\t2026-09-01\t\"nginx\"\n"
+    ));
+}
+
+#[test]
+fn resource_collectors_share_formats_across_remote_windows_and_local() {
+    let engine = EngineConfig::default();
+    // Container collector stays PS-only; resources live in their own script.
+    assert!(!list_body(&engine).contains(IMAGES_MARKER));
+    let body = resources_body(&engine);
+    for expected in [
+        IMAGES_MARKER,
+        VOLUMES_MARKER,
+        NETWORKS_MARKER,
+        IMAGES_FORMAT,
+        VOLUMES_FORMAT,
+        NETWORKS_FORMAT,
+    ] {
+        assert!(
+            body.contains(expected),
+            "missing {expected} in resources_body"
+        );
+    }
+    assert!(body.contains("docker images -a --format"), "{body}");
+    assert!(body.contains("docker network ls --format"), "{body}");
+    assert!(!body.contains("list_with_timeout"), "{body}");
+    assert!(resources_script(&engine).starts_with("sh -s <<'DBXDOCKER'"));
+    let win = win_list_script(&engine);
+    assert!(win.contains(PS_LEGACY_MARKER));
+    assert!(!win.contains(IMAGES_MARKER));
+    let win_resources = win_resources_script(&engine);
+    assert!(win_resources.contains("echo DBXDOCKER_PROBE"));
+    for expected in [
+        IMAGES_MARKER,
+        VOLUMES_MARKER,
+        NETWORKS_MARKER,
+        IMAGES_FORMAT,
+        VOLUMES_FORMAT,
+        NETWORKS_FORMAT,
+    ] {
+        assert!(
+            win_resources.contains(expected),
+            "missing {expected} in win_resources_script"
+        );
+    }
+    let assembled = list_output_with_resources(
+        PS_FIXTURE,
+        "sha256:aaa\tnginx\t1.27\t187MB\t2026-09-01 08:15:04 +0000 UTC",
+        "pgdata\tlocal\t/var/lib/docker/volumes/pgdata/_data\tlocal",
+        "1a2b3c4d5e6f\tbridge\tbridge\tlocal",
+    );
+    let payload = list_payload(&assembled);
+    assert_eq!(payload["containers"].as_array().unwrap().len(), 2);
+    let resources = resources_payload(&assembled);
+    assert_eq!(resources["images"].as_array().unwrap().len(), 1);
+    assert_eq!(resources["volumes"].as_array().unwrap().len(), 1);
+    assert_eq!(resources["networks"].as_array().unwrap().len(), 1);
+    assert!(!resources_payload_empty(&resources));
+}
+
+#[test]
 fn list_payload_marks_missing_docker_unavailable() {
     let output = "DBXDOCKER_PROBE\ndocker-missing\ndaemon-denied\nDBXDOCKER_PS\n";
     let payload = list_payload(output);
@@ -236,7 +371,7 @@ const LEGACY_LIST_BODY: &str = concat!(
     "if command -v docker >/dev/null 2>&1; then echo docker-found; else echo docker-missing; fi\n",
     "if docker info >/dev/null 2>&1; then echo daemon-ok; else echo daemon-denied; fi\n",
     "echo DBXDOCKER_PS\n",
-    "ps_out=$(docker ps -a --no-trunc --format '{{.ID}}\\t{{.Names}}\\t{{.Image}}\\t{{.State}}\\t{{.Status}}\\t{{.Ports}}\\t{{.CreatedAt}}' 2>/dev/null)\n",
+    "ps_out=$(docker ps -a --no-trunc --format '{{.ID}}\\t{{.Names}}\\t{{.Image}}\\t{{.State}}\\t{{.Status}}\\t{{.Ports}}\\t{{.CreatedAt}}\\t{{json .Command}}' 2>/dev/null)\n",
     "if [ -n \"$ps_out\" ]; then printf '%s\\n' \"$ps_out\"; else\n",
     "echo DBXDOCKER_PS_LEGACY\n",
     "docker ps -a --no-trunc --format '{{.ID}}\\t{{.Names}}\\t{{.Image}}\\t{{.Status}}\\t{{.Ports}}\\t{{.CreatedAt}}' 2>/dev/null\n",
@@ -653,13 +788,9 @@ fn local_marker_assembly_feeds_the_shared_parsers() {
     // Unavailable payload keeps the documented shape for both verdicts.
     assert_eq!(unavailable_payload(false)["available"], false);
     assert_eq!(unavailable_payload(true)["needsSudo"], true);
-    assert_eq!(
-        unavailable_payload(false)["containers"]
-            .as_array()
-            .unwrap()
-            .len(),
-        0
-    );
+    for key in ["containers", "images", "volumes", "networks"] {
+        assert_eq!(unavailable_payload(false)[key].as_array().unwrap().len(), 0);
+    }
 }
 
 // —— docker/stats snapshot (container monitor tab) ——————————————————

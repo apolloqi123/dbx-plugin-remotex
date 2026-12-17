@@ -55,13 +55,20 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function stubHost(rows: Row[]): void {
+function stubHost(rows: Row[], extra: Record<string, unknown> = {}): void {
   vi.stubGlobal("dbxPlugin", {
     invoke: async (method: string) => {
       if (method === "ssh/sessions/list") {
         return { sessions: [{ sessionId: "test-session", connectionId: "test-connection", connected: true }] };
       }
       if (method === "docker/list") return { available: true, containers: rows };
+      if (method === "docker/resources") {
+        return {
+          images: extra.images ?? [],
+          volumes: extra.volumes ?? [],
+          networks: extra.networks ?? [],
+        };
+      }
       throw new Error(`Unexpected host call: ${method}`);
     },
   });
@@ -395,6 +402,51 @@ describe("container manager layout", () => {
 
       await wrapper.get(".container-manager-close").trigger("click");
       expect(wrapper.emitted("close")).toHaveLength(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("hides the container detail while browsing non-container resource views", async () => {
+    stubHost(rows());
+    const wrapper = mountManager();
+    try {
+      await flushPromises();
+      const list = wrapper.findComponent(ContainerListPane);
+      expect(wrapper.find(".container-detail-pane").exists()).toBe(true);
+      list.vm.$emit("view", "images");
+      await nextTick();
+      expect((wrapper.get(".container-manager-detail").element as HTMLElement).style.display).toBe("none");
+      expect(listBasis(wrapper)).toBe("100%");
+
+      list.vm.$emit("view", "containers");
+      await nextTick();
+      expect((wrapper.get(".container-manager-detail").element as HTMLElement).style.display).toBe("");
+      expect(listBasis(wrapper)).toBe("30%");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("keeps the selected container and detail when searching another resource view", async () => {
+    stubHost(rows(), {
+      images: [{ id: "sha256:aaa", repository: "redis", tag: "7-alpine", size: "41MB", createdAt: "now" }],
+    });
+    const wrapper = mountManager();
+    try {
+      await flushPromises();
+      expect(wrapper.get(".container-detail-head").text()).toContain("web-nginx");
+      await wrapper.get('[data-view="images"]').trigger("click");
+      await flushPromises();
+      expect((wrapper.get(".container-manager-detail").element as HTMLElement).style.display).toBe("none");
+      await wrapper.get(".docker-search-input").setValue("redis");
+      await flushPromises();
+      expect(wrapper.find(".container-detail-pane").exists()).toBe(true);
+      await wrapper.get('[data-view="containers"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".container-detail-head").text()).toContain("web-nginx");
+      expect(wrapper.findAll(".container-row")).toHaveLength(1);
+      expect(wrapper.get(".container-row").classes()).toContain("is-selected");
     } finally {
       wrapper.unmount();
     }

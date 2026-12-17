@@ -1,4 +1,5 @@
 pub(crate) mod agent;
+pub(crate) mod ai_assistant;
 pub(crate) mod automation;
 pub(crate) mod completion;
 pub(crate) mod docker;

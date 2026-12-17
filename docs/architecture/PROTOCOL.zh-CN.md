@@ -133,7 +133,7 @@
 
 | 方法 | 说明 |
 | --- | --- |
-| `docker/list` `docker/action` `docker/stats` `docker/stats/limits` | 容器列表、生命周期操作、资源统计与限制 |
+| `docker/list` `docker/resources` `docker/action` `docker/stats` `docker/stats/limits` | 容器列表 `docker/list`（单次 `ps` 快速轮询）与按需资源列表 `docker/resources`（镜像/卷/网络）、生命周期操作、资源统计与限制 |
 | `docker/logs` `docker/logs/start` `docker/logs/stop` `docker/logs/close` | 日志拉取与跟随 |
 | `docker/terminal/open` `docker/terminal/resize` `docker/terminal/close` | 容器 PTY |
 | `docker/files/list` `docker/files/stat` `docker/files/cleanup` `docker/files/export` `docker/files/import` `docker/files/prepareUpload` `docker/files/saveLocal` | 容器文件浏览与导入导出 |
@@ -193,6 +193,12 @@
 | `mcp/tools` `mcp/call` `mcp/settings/get` `mcp/settings/set` | MCP 工具发现、执行与设置 |
 | `contextMenu/manage-tunnels` `contextMenu/resolve/manage-tunnels` | 宿主连接右键菜单：管理转发 |
 | `completion/execute` | 命令补全执行面 |
+| `ai/agents/detect` `ai/agents/verify` `ai/agents/custom/save` `ai/agents/custom/delete` `ai/session/open` `ai/tool/exec` `ai/tool/resolve` | AI 助手执行面：本机 Agent 目录探测（安装命令 + ACP 握手状态）与自定义 Agent 持久化/连接验证、执行目标解析、命令权限门与审批落决（`run_command` 唯一工具，审计记 `ai.run_command`） |
+| `ai/acp/prompt` `ai/acp/models` `ai/acp/poll` `ai/acp/resolve` `ai/acp/cancel` `ai/acp/reset` | AI 助手本机 Agent（ACP）通道：按 `key` 维护本机 `opencode acp` 等 Agent 进程，作为纯文本规划器（`textOnly`；OpenCode 注入禁用内置工具的配置）；`prompt` 启动回合、`poll` 读取文本/状态、`resolve`/`cancel`/`reset` 处理异常权限请求与会话清理；`models` 读取本机 Agent 的 ACP 模型列表（`configOptions`），`prompt` 可带 `model` 选择模型；模型提出的 `run_command` 由 `ai/tool/exec` 在当前工作台会话（SSH 服务器或本地 shell）按权限门执行 |
+| `ai/history/list` `ai/history/get` `ai/history/save` `ai/history/delete` | AI 助手历史会话：按服务器 `serverKey`（SSH connectionId / `local`）隔离存储于 `ai-history.json`，按会话/消息/字节/服务器上限淘汰最旧记录；`list` 返回标题/预览/条数元数据，`get` 返回消息体 |
+| `ai/context/list` `ai/context/read` | AI 助手输入区的 `@` 文件上下文：`list` 浏览当前工作台会话目录（SSH 走 SFTP、本地 shell 走 DBX 主机文件系统；未传 `path` 时优先用绝对 `cwd`，SSH 的 `cwd` 列举失败回退 home，显式 `path` 优先且失败报错；目录项上限 500，本地排序截断后只为保留文件取大小），`read` 读取文本正文（默认 64 KB、上限 256 KB，含 NUL 的二进制文件拒绝附加） |
+| `ai/skills/list` `ai/skills/read` | AI 助手本地 Skill：扫描 `~/.agents/skills`、`~/.config/opencode/skills`、`~/.claude/skills`、`~/.codex/skills` 与项目内同名目录的 `SKILL.md`（symlink 可用、按 canonical 去重；跨目录同名返回 `duplicates` 供前端警示），`read` 只允许读取扫描根下的 `SKILL.md`，正文注入规划器系统提示词 |
+| `ai/acp/commands` | 读取本机 ACP Agent 声明的斜杠命令（`available_commands_update` 的 `name`/`description`），用于输入区 `/` 命令菜单；命令仍以用户文本形式进入规划器，不直接执行 Agent 内置工具 |
 | `workbench/close` | 关闭工作台 |
 | `import/preview/start` `import/preview/finish` `import/preview/cancel` | 第三方连接导入预览 |
 

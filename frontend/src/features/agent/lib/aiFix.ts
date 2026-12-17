@@ -1,23 +1,7 @@
 // 失败命令 AI 修复的触发判定（Warp AI 对齐批，IMPL_PLAN_WARP_AI_TERMINAL §4）：
-// 非零退出码 ≠ 都值得修——test/grep/diff 这类命令的「非零」是语义的一部分
-// （条件判断、无匹配），为它们弹修复条是噪音。首版用首词豁免表，实机调参
-// 后再扩。纯函数，可完整单测。
-
-/** 非零退出码属预期语义的命令首词（含 `[` 测试运算符）；kill -0 走前缀特判。 */
-const EXPECTED_NON_ZERO_COMMANDS: ReadonlySet<string> = new Set([
-  "test",
-  "[",
-  "grep",
-  "egrep",
-  "fgrep",
-  "rg",
-  "diff",
-  "cmp",
-  "which",
-  "type",
-  "command",
-  "hash",
-]);
+// 任意非零退出都应提供 AI 排查入口（包括 grep/rg 等检索失败——用户需要诊断
+// 「为什么没有匹配/路径不存在」）。仅 `kill -0` 探活语义的非零不弹。纯函数，
+// 可完整单测。
 
 /** 取命令首词：剥掉环境变量前缀（FOO=bar cmd）与 sudo/nohup 等包装。 */
 export function firstCommandWord(command: string): string {
@@ -30,12 +14,11 @@ export function firstCommandWord(command: string): string {
   return rest[0] ?? "";
 }
 
-/** 该失败是否为预期语义（true = 不出修复条）。kill -0 特判：探活语义。 */
+/** 该失败是否为预期语义（true = 不出修复条）。仅 kill -0 探活特判。 */
 export function isExpectedNonZeroExit(command: string): boolean {
   const trimmed = command.trim();
   if (!trimmed) return false;
-  if (/^kill\s+-0(\s|$)/.test(trimmed)) return true;
-  return EXPECTED_NON_ZERO_COMMANDS.has(firstCommandWord(trimmed));
+  return /^kill\s+-0(\s|$)/.test(trimmed);
 }
 
 /** 修复条触发门（纯函数）：调用方逐项传入运行时状态。 */

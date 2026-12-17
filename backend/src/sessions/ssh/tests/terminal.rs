@@ -382,6 +382,21 @@ fn prompt_hook_installs_osc7_report_before_every_prompt() {
 }
 
 #[test]
+fn prompt_hook_reports_command_exit_code_for_ssh_ai_fix() {
+    // SSH shells get only the prompt hook (not the local integration script);
+    // emit OSC 633 D/A around OSC 7 so the frontend gets the real exit code
+    // and can surface the failed-command AI fix prompt for SSH sessions too.
+    for script in [
+        directory_tracking_script("s", RemoteShell::Bash),
+        directory_tracking_script("s", RemoteShell::Zsh),
+    ] {
+        assert!(script.contains("local __dbx_ec=$?"));
+        assert!(script.contains("printf '\\033]633;D;%s\\007\\033]633;A\\007'"));
+        assert!(script.contains("return $__dbx_ec"));
+    }
+}
+
+#[test]
 fn interactive_shell_sessions_gate_shell_syntax_lines() {
     // Plain shell session: prompt hook and startup commands both apply.
     assert!(interactive_shell_session(None, ""));

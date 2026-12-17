@@ -19,6 +19,8 @@ defineProps<{
   t: (key: string, values?: Record<string, string | number>) => string;
   container: DockerContainer;
   activeTab: DetailTab;
+  /** 资源页签（镜像/卷/网络）激活时隐藏，暂停日志/监控/终端后台采样。 */
+  hidden?: boolean;
   sessionId?: string;
   connectionId?: string;
   canWrite?: boolean;
@@ -110,7 +112,7 @@ const emit = defineEmits<{
       :session-id="sessionId"
       :connection-id="connectionId"
       :can-write="canWrite"
-      :visible="activeTab === 'logs'"
+      :visible="!hidden && activeTab === 'logs'"
     />
     <ContainerFilesTab
       v-show="activeTab === 'files'"
@@ -119,7 +121,7 @@ const emit = defineEmits<{
       :session-id="sessionId"
       :connection-id="connectionId"
       :can-write="canWrite"
-      :visible="activeTab === 'files'"
+      :visible="!hidden && activeTab === 'files'"
     />
     <ContainerTerminalTab
       v-show="activeTab === 'terminal'"
@@ -128,7 +130,7 @@ const emit = defineEmits<{
       :session-id="sessionId"
       :connection-id="connectionId"
       :can-write="canWrite"
-      :visible="activeTab === 'terminal'"
+      :visible="!hidden && activeTab === 'terminal'"
       :theme="theme"
       :font-family="fontFamily"
       :font-size="fontSize"
@@ -140,7 +142,7 @@ const emit = defineEmits<{
       :container="container"
       :session-id="sessionId"
       :connection-id="connectionId"
-      :visible="activeTab === 'monitor'"
+      :visible="!hidden && activeTab === 'monitor'"
     />
   </section>
 </template>

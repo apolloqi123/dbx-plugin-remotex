@@ -42,6 +42,7 @@ impl ExecMode {
             Self::Stdio => "stdio",
             Self::Embedded => "embedded",
             Self::Terminal => "terminal",
+            Self::Ai => "ai",
         }
     }
 }
@@ -125,7 +126,7 @@ impl<'de> serde::Deserialize<'de> for ExecMode {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
         Self::from_name(&text).ok_or_else(|| {
-            serde::de::Error::unknown_variant(&text, &["stdio", "embedded", "terminal"])
+            serde::de::Error::unknown_variant(&text, &["stdio", "embedded", "terminal", "ai"])
         })
     }
 }
@@ -175,6 +176,7 @@ impl ExecMode {
             "stdio" => Self::Stdio,
             "embedded" => Self::Embedded,
             "terminal" => Self::Terminal,
+            "ai" => Self::Ai,
             _ => return None,
         })
     }

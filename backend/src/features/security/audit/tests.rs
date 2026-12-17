@@ -98,6 +98,7 @@ fn approval_outcome_mode_strings_match_the_protocol_contract() {
         (ExecMode::Stdio, "stdio"),
         (ExecMode::Embedded, "embedded"),
         (ExecMode::Terminal, "terminal"),
+        (ExecMode::Ai, "ai"),
     ] {
         assert_eq!(
             serde_json::to_value(value).unwrap(),

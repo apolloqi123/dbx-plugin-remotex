@@ -198,6 +198,26 @@
 /* 菜单/弹层包装 div 默认块级行盒会把按钮整体压低 0.5px（21px 行盒 vs 20px
    圆钮），与直接子按钮形成上下错位；统一按 flex 居中，消除工具栏参差。 */
 .toolbar-actions > div { display: flex; align-items: center; }
+/* 工具条图标可拖动排序：外层包裹项承载 drag 事件与插入位置指示。 */
+.toolbar-item { position: relative; user-select: none; touch-action: none; }
+.toolbar-item.is-sortable { cursor: grab; }
+.toolbar-item.is-sortable:has(button:disabled) { cursor: default; }
+.toolbar-item.is-sortable:active { cursor: grabbing; }
+.toolbar-item button:disabled { pointer-events: none; }
+.toolbar-item > div { display: flex; align-items: center; }
+.toolbar-item.is-dragging { opacity: .4; }
+.toolbar-drag-ghost {
+  position: fixed;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  background: var(--accent);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 24%);
+  pointer-events: none;
+  opacity: .9;
+}
 
 .icon-button, .link-button, .file-header button,
 /* 弹窗/路径栏按钮统一去默认样式；开关（data-slot="switch"）、下拉触发钮

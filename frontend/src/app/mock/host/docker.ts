@@ -23,6 +23,7 @@
 
 import { UNHANDLED, type Unhandled, emitHostBinary, emitHostEvent } from "./shared";
 import { fixtureParams } from "./fixture";
+import { DOCKER_DEFAULT_LIST, DOCKER_OFF_LIST, DOCKER_SUDO_LIST } from "./dockerFixtures";
 
 const CONTAINER_ID = /^[0-9a-f]{12,64}$/;
 const CLI = "docker";
@@ -370,17 +371,17 @@ export async function handleDockerInvoke(method: string, params: unknown): Promi
   // cli 参数仅做白名单校验回显（真实端点归一在 sidecar），供引擎设置联动走查。
   if (method === "docker/list") {
     const mode = fixtureParams.get("docker");
-    if (mode === "off") return { available: false, needsSudo: false, containers: [] };
-    if (mode === "sudo") return { available: false, needsSudo: true, containers: [] };
+    if (mode === "off") return structuredClone(DOCKER_OFF_LIST);
+    if (mode === "sudo") return structuredClone(DOCKER_SUDO_LIST);
+    return structuredClone(DOCKER_DEFAULT_LIST);
+  }
+  if (method === "docker/resources") {
+    const mode = fixtureParams.get("docker");
+    const source = mode === "off" || mode === "sudo" ? DOCKER_OFF_LIST : DOCKER_DEFAULT_LIST;
     return {
-      available: true,
-      needsSudo: false,
-      containers: [
-        { id: "d4a7c9f1e2b3a1c0d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7", name: "web-nginx", image: "nginx:1.27", state: "running", status: "Up 3 days", ports: "0.0.0.0:8080->80/tcp, :::8080->80/tcp", createdAt: "2026-09-25 08:15:04 +0000 UTC" },
-        { id: "9f8e7d6c5b4a", name: "cache-redis", image: "redis:7-alpine", state: "running", status: "Up 26 hours", ports: "127.0.0.1:6379->6379/tcp", createdAt: "2026-09-27 09:30:00 +0000 UTC" },
-        { id: "1a2b3c4d5e6f", name: "db-postgres", image: "postgres:16", state: "exited", status: "Exited (0) 2 hours ago", ports: "", createdAt: "2026-09-18 21:30:00 +0000 UTC" },
-        { id: "0f1e2d3c4b5a", name: "worker-queue", image: "python:3.12-slim", state: "paused", status: "Up 5 days (Paused)", ports: "", createdAt: "2026-09-23 12:00:00 +0000 UTC" },
-      ],
+      images: structuredClone(source.images),
+      volumes: structuredClone(source.volumes),
+      networks: structuredClone(source.networks),
     };
   }
   if (method === "docker/stats") {

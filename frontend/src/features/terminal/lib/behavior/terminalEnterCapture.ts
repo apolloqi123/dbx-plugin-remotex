@@ -341,6 +341,30 @@ export function extractDesyncedCommand(echoText: string | null, rewrite: LineRew
   return extracted;
 }
 
+/** 快速键入回声滞后兜底：提示符后的已回显前缀是模型行前缀时，信任待发送行。 */
+function recoverLaggingPromptCommand(echoText: string | null, modelLine: string): string | null {
+  if (echoText === null) return null;
+  const line = modelLine.trim();
+  if (!line || looksLikeNonCommandLine(echoText) || looksLikePromptEcho(echoText, modelLine)) return null;
+  const candidates = commandStartCandidates(echoText);
+  if (candidates.length > 1) {
+    for (let index = 1; index < candidates.length; index += 1) {
+      const boundary = candidates[index]!;
+      if (!looksLikePromptPrefix(echoText.slice(0, boundary))) continue;
+      const rest = echoText.slice(boundary);
+      const tail = rest.trim();
+      if (tail && line.startsWith(tail)) return line;
+      // 多段提示符（`user@host:~> $ `）：只允许越过提示符尾，不越过命令体。
+      if (!/^[$%#][ \t]/.test(rest)) return null;
+    }
+    return null;
+  }
+  const glyph = /^(.*?[❯➜λ▸▶›»➤➔→❱]\s*)/.exec(echoText);
+  if (!glyph) return null;
+  const tail = echoText.slice(glyph[1].length).trim();
+  return tail && line.startsWith(tail) ? line : null;
+}
+
 /**
  * 回车采集的行解析（App.vue trackPendingInput 回车分支的唯一判定口）：
  * - 本行发生过行改写（Tab 补全 / ↑ 召回 / 光标移动 / 未认领控制字节）时，
@@ -392,6 +416,9 @@ export function resolveEnterCommand(
     // 失真回退无证据（纯 Tab 后立即回车 / ↑ 召回未提供 proof）时回落主路径。
     chosen = desynced ?? primary;
   }
+  // 快速键入时回车早于最后几个字符的远端回显：屏幕仍有提示符且已回显了模型行
+  // 的前缀（tail 非空），确认行不是凭据/选择提示后按完整模型行采集。
+  if (!chosen) chosen = recoverLaggingPromptCommand(echoText, modelLine);
   // 有定界符的命令行：凭据/选择形态判定要看「命令起点之前」和「首个定界符
   // 之前」两段——`Enter OTP > 123456` 的应答落在 `> ` 之后，只查命令前缀
   // 会漏；关回显的 `read -s -p 'Enter password > '` 里键入的密码没回显，

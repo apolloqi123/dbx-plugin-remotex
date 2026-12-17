@@ -98,6 +98,8 @@ export const PLUGIN_STORE_KEYS: readonly string[] = [
   // 跨重启的布局/视图全局偏好（issue #178）：单键 JSON（paneOrder/splitRatio/
   // SFTP 面板开合/列显隐与列宽/显示隐藏文件/排序），writeWorkbenchState 写穿。
   "ssh-workbench-layout",
+  // 工具条图标自定义顺序（拖动图标重排，lib/toolbarOrder.ts 拆装）。
+  "ssh-toolbar-order",
   // 建议黑名单（对标 Warp IgnoredSuggestionsModel，suggestionBlocklist.ts
   // 自治读写）：点 ✗ 屏蔽的单条建议不再提示。
   "ssh-suggestion-blocklist",
@@ -145,6 +147,11 @@ export const PLUGIN_STORE_KEYS: readonly string[] = [
   // 工作台 UI 布局镜像（issue #178，workbenchUiMirror.ts 拆装）：宿主缺
   // workbenchState 桥时的持久兜底（paneOrder/表头/面板开合/列宽/排序等）。
   "ssh-workbench-ui",
+  // AI 助手面板偏好（agentId / 权限档 / 模型选择，panelStore.ts 单键 JSON）：
+  // 对话内容不落盘；漏登记 = 每次启动回落内置 Agent + 受限档。
+  "ssh-ai-panel",
+  // AI 助手首次使用指引的已读版本（0.1.8 升级后首次打开弹出一次）。
+  "ssh-ai-panel-guide",
   // 连接协议缓存（connectionProtocolCache）：恢复态标签在 sidecar 协议
   // 暂存迟到时仍能正确门控 VNC/RDP 右栏与 SSH 入口。
   "remotex-connection-protocols",

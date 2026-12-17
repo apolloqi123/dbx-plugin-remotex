@@ -460,6 +460,17 @@ describe("resolveEnterCommand (回车采集判定)", () => {
     const recalled = trackerAfter("", "hunter2");
     expect(resolveEnterCommand("jin@host's password:", "hunter2", recalled.snapshot(), recalled.hasRewrite(), recalled.hasLineReplaced())).toBeNull();
   });
+
+  it("accepts a fast-typed command whose last characters have not echoed yet", () => {
+    const plain = new EnterLineTracker();
+    expect(
+      resolveEnterCommand("root@host:~# grep -rn \"80", "grep -rn \"8032\" /etc/nginx", plain.snapshot(), plain.hasRewrite(), plain.hasLineReplaced()),
+    ).toBe("grep -rn \"8032\" /etc/nginx");
+    // 仍拒绝密码/选择提示下未回显的应答。
+    expect(
+      resolveEnterCommand("[sudo] password for root:", "hunter2", plain.snapshot(), plain.hasRewrite(), plain.hasLineReplaced()),
+    ).toBeNull();
+  });
 });
 
 // —— issue #192：反斜杠续行合并 ——与远端历史文件导入 parseShellHistoryText

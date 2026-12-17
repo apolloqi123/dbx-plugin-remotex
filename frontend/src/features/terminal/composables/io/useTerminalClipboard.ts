@@ -25,6 +25,8 @@ export interface TerminalClipboardOptions {
   showError: (cause: unknown, target?: "terminal" | "sftp") => void;
   trackPendingInput: (data: string) => void;
   sendTerminalBytes: (data: Uint8Array) => void;
+  /** 粘贴文本含换行并实际回车执行时，逐条通知命令提交（AI 排查兜底）。 */
+  onSubmittedCommand?: (command: string) => void;
 }
 
 /**
@@ -53,6 +55,7 @@ export function useTerminalClipboard(options: TerminalClipboardOptions) {
     showError,
     trackPendingInput,
     sendTerminalBytes,
+    onSubmittedCommand,
   } = options;
 
 const pasteConfirm = ref<PasteConfirmation>();
@@ -146,6 +149,13 @@ async function sendConfirmedPaste(text: string) {
   // 确认弹窗照出、字节却永不落终端（用户感知为「右键粘贴没动静」）。
   if (terminalTransferBusy()) return;
   if (!session.value && !localSession.value && !telnetSession.value && !serialSession.value) return;
+  if (/[\r\n]/.test(payload)) {
+    const lines = payload.split(/\r\n|\r|\n/);
+    for (const line of lines.slice(0, -1)) {
+      const trimmed = line.trim();
+      if (trimmed) onSubmittedCommand?.(trimmed);
+    }
+  }
   trackPendingInput(payload);
   sendTerminalBytes(new TextEncoder().encode(payload));
   terminalGet()?.focus();

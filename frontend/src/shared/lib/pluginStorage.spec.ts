@@ -67,8 +67,14 @@ describe("ssh pluginStore wiring", () => {
         "ssh-terminal-prompt-hints-dismissed",
         // 跨重启布局/视图全局偏好（issue #178，单键 JSON，App.vue 写穿）。
         "ssh-workbench-layout",
+        // 工具条图标自定义顺序（拖动重排，lib/toolbarOrder.ts 持久化）。
+        "ssh-toolbar-order",
         // AI 助手三开关 + AI 修复「不再询问」授权位（Warp AI 对齐批）。
         "ssh-ai-assist",
+        // AI 助手面板偏好（agentId / 权限档 / 模型选择，单键 JSON）。
+        "ssh-ai-panel",
+        // AI 助手首次使用指引已读版本（0.1.8 升级后首次打开弹出一次）。
+        "ssh-ai-panel-guide",
         // Docker/Podman 引擎连接设置（单键 JSON 映射，dockerEngine.ts 自治）。
         "ssh-docker-engine",
         // 外部编辑器配置（编辑器映射增强，editorRules.ts 自治）。

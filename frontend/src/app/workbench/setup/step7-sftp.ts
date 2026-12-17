@@ -93,6 +93,7 @@ export function installWorkbenchSftp(deps: Deps) {
     closeRightPanel,
     toggleSftpPane,
     toggleMetricsPanel,
+    toggleAiPanel,
     toggleDockerPane,
     closeDockerPane,
   } = useWorkbenchPanels({
@@ -492,7 +493,7 @@ export function installWorkbenchSftp(deps: Deps) {
 
   return {
     onFileAreaContextMenu, folderMenuAction, refreshSftpFolder, refreshSftpAfterUpload, togglePaneOrder, openRightPanel, closeRightPanel, toggleSftpPane,
-    toggleMetricsPanel, toggleDockerPane, closeDockerPane, startDividerDrag, onDividerKeydown, nudgeSplitDivider, startDockerDividerDrag,
+    toggleMetricsPanel, toggleAiPanel, toggleDockerPane, closeDockerPane, startDividerDrag, onDividerKeydown, nudgeSplitDivider, startDockerDividerDrag,
     onDockerDividerKeydown, nudgeDockerDivider, previewOpen, previewTitle, previewText,
     previewLoading, previewPath, previewSize, previewEditable, previewDraft, previewSaving, previewMode, previewImageUrl,
     previewImageZoomed, previewTruncated, previewDirty, previewEditableAllowed, jsonPreviewState, openEntry, openImagePreview, closePreview,

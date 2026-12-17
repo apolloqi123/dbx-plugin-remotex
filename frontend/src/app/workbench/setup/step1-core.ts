@@ -145,10 +145,7 @@ export function installWorkbenchCore(deps: Deps) {
     commandMarker: () => late.commandMarker,
     suggestionViewportHeight: () => late.suggestionViewport.value.height,
     readSuggestionAnchor: () => late.readTerminalSuggestionAnchor(),
-    replaceLine: (command) => {
-      late.replaceTerminalLineWith(command, false);
-      terminal.value?.focus();
-    },
+    openAssistantWithPrompt: (prompt) => late.openAssistantWithPrompt(prompt),
   });
   // `#` 命令搜索状态机/等待冻结/锚点/直连生成与分屏窗格共用同一 composable。
   const aiSearch = useTerminalAiSearch({

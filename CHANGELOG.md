@@ -4,6 +4,19 @@
 
 This file records user-facing changes for RemoteX.
 
+## [0.1.8] — 2026-12-17
+
+- 新增内置 AI 助手侧栏：支持只读 / 受限 / 完全访问三档执行权限、命令审批卡片与「记住此连接」、审批后立即显示执行中反馈、历史会话、DBX 模型与本机 Agent（ACP）选择、`@` 文件与本地 Skill、`/` 命令、消息复制/重试与 Markdown 展示；命令在当前工作台会话（SSH 或本地 Shell）执行并写入审计日志。
+- 终端命令失败后显示 AI 排查条（SSH 的 bash/zsh 通过 OSC 633 上报退出码），点击后打开 AI 助手并发送脱敏输出快照，首次发送前提供预览确认。
+- AI 助手与失败排查的回复语言跟随 DBX 界面语言（简体中文、繁体中文、English、Español、Italiano、日本語、Português）。
+- 新增首次使用指引：连接建立后先提示 AI 助手入口（1/4），点击打开面板后继续功能介绍（2/4–4/4）；完成或跳过后只展示一次，可从面板顶部重新查看。
+- Docker 面板新增「容器 / 镜像 / 卷 / 网络」资源页签与搜索、容器状态筛选与命令行展示；镜像、卷、网络按需读取且不影响容器轮询，旧版 Docker CLI 自动回退。
+- SFTP 文件行改为文件名优先显示，修改时间与权限码在悬停时所有行同步完整显示，详情图标不再占用列宽并覆盖权限码位置。
+- 设置弹窗改为更紧凑的布局；工具条图标支持拖拽重排并持久化顺序。
+- 改进终端命令提交采集（键盘输入、快速命令、批量发送、换行粘贴与快速键入回显滞后兜底），减少失败命令 AI 排查漏判。
+
+**Adds the built-in AI assistant side panel with three permission tiers, approval cards with immediate running feedback, per-server history, DBX models or local ACP agents, @ file/skill context, / commands, retry/copy and Markdown rendering; commands run in the current workbench session and are audited. Adds terminal failed-command troubleshooting that opens the assistant with a redacted output snapshot and a first-send preview, with replies following the DBX UI locale. Adds a one-time first-connection guide (toolbar entry 1/4 → panel features 2/4–4/4). The Docker panel gains Images, Volumes and Networks tabs with search plus container filtering and command display; SFTP rows prioritize filenames with hover-expanded metadata; settings are more compact and toolbar icons can be reordered by drag.**
+
 ## [0.1.7] — 2026-12-08
 
 - SFTP 上传不再看起来「传了两遍、进度条跑了两次」：传输行与进度条只跟随真实网络字节数，本机缓冲/压缩阶段改用「缓冲中 / 压缩中 / 解压中 / 准备中」状态标签区分（issue #5）。文件仍只上传一次；若远端真的出现 `name (1).ext`，说明是重复拖入/重复点击触发了同名重命名。

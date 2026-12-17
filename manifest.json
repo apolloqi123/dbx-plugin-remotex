@@ -3,9 +3,9 @@
   "manifest_version": 1,
   "id": "io.dbx.remotex",
   "name": "RemoteX",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "publisher": "apolloqi",
-  "description": "Support SSH, Telnet, VNC, RDP, serial and local shell, plus SFTP management, Docker panel, host monitoring, command management and more — a unified DBX terminal and remote desktop workbench.",
+  "description": "Support SSH, Telnet, VNC, RDP, serial and local shell, plus AI assistant, SFTP management, Docker panel, host monitoring, command management and more — a unified DBX terminal and remote desktop workbench.",
   "source": "https://github.com/apolloqi123/dbx-plugin-remotex",
   "homepage": "https://github.com/apolloqi123/dbx-plugin-remotex",
   "icon": "assets/plugin.svg",
@@ -1439,7 +1439,7 @@
   "localizations": {
     "en": {
       "name": "RemoteX",
-      "description": "Support SSH, Telnet, VNC, RDP, serial and local shell, plus SFTP management, Docker panel, host monitoring, command management and more — a unified DBX terminal and remote desktop workbench.",
+      "description": "Support SSH, Telnet, VNC, RDP, serial and local shell, plus AI assistant, SFTP management, Docker panel, host monitoring, command management and more — a unified DBX terminal and remote desktop workbench.",
       "contributions": {
         "io.dbx.remotex.connection": {
           "description": "One connection entry for SSH, Telnet, VNC, RDP, serial and local shell. Pick the protocol inside the form; host, port and credentials follow that choice.",
@@ -1469,7 +1469,7 @@
     },
     "es": {
       "name": "RemoteX",
-      "description": "Un único espacio de trabajo DBX para SSH, Telnet, VNC, RDP, puerto serie y RemoteX.",
+      "description": "Compatible con SSH, Telnet, VNC, RDP, puerto serie y shell local, además de asistente de IA, gestión SFTP, panel de Docker, supervisión del host, gestión de comandos y más: un único espacio de trabajo DBX de terminal y escritorio remoto.",
       "contributions": {
         "io.dbx.remotex.connection": {
           "label": "RemoteX",
@@ -1770,7 +1770,7 @@
     },
     "it": {
       "name": "RemoteX",
-      "description": "Un'unica area di lavoro DBX per SSH, Telnet, VNC, RDP, seriale e RemoteX.",
+      "description": "Supporta SSH, Telnet, VNC, RDP, seriale e shell locale, oltre ad assistente IA, gestione SFTP, pannello Docker, monitoraggio host, gestione comandi e altro: un'unica area di lavoro DBX per terminale e desktop remoto.",
       "contributions": {
         "io.dbx.remotex.connection": {
           "label": "RemoteX",
@@ -2071,7 +2071,7 @@
     },
     "ja": {
       "name": "RemoteX",
-      "description": "SSH、Telnet、VNC、RDP、シリアル、RemoteX を1つの DBX ワークベンチに統合。",
+      "description": "SSH、Telnet、VNC、RDP、シリアル、ローカルシェルに対応し、AI アシスタント、SFTP 管理、Docker パネル、ホスト監視、コマンド管理など多彩な機能を備えた統合 DBX ターミナル／リモートデスクトップワークベンチ。",
       "contributions": {
         "io.dbx.remotex.connection": {
           "label": "RemoteX",
@@ -2372,7 +2372,7 @@
     },
     "pt-BR": {
       "name": "RemoteX",
-      "description": "Um único espaço de trabalho DBX para SSH, Telnet, VNC, RDP, serial e RemoteX.",
+      "description": "Suporte a SSH, Telnet, VNC, RDP, serial e shell local, além de assistente de IA, gerenciamento SFTP, painel Docker, monitoramento do host, gerenciamento de comandos e muito mais — uma área de trabalho DBX unificada de terminal e desktop remoto.",
       "contributions": {
         "io.dbx.remotex.connection": {
           "label": "RemoteX",
@@ -2673,7 +2673,7 @@
     },
     "zh-CN": {
       "name": "终端远程X",
-      "description": "支持SSH、Telnet、VNC、RDP、串口与本地 Shell ，sftp管理、docker面板、主机监控、命令管理等多项便捷功能，统一的 DBX 终端与远程桌面工作台。",
+      "description": "支持SSH、Telnet、VNC、RDP、串口与本地 Shell ，另有AI助手、Sftp文件管理、Docker面板、主机监控、命令管理等多项便捷功能，统一的 DBX 终端与远程桌面工作台。",
       "contributions": {
         "io.dbx.remotex.connection": {
           "label": "终端远程X",
@@ -2974,7 +2974,7 @@
     },
     "zh-TW": {
       "name": "终端远程X",
-      "description": "支援 SSH、Telnet、VNC、RDP、序列埠與本機 Shell，SFTP 管理、Docker 面板、主機監控、指令管理等多項便捷功能，統一的 DBX 終端與遠端桌面工作台。",
+      "description": "支援 SSH、Telnet、VNC、RDP、序列埠與本機 Shell，另有 AI 助手、SFTP 檔案管理、Docker 面板、主機監控、指令管理等多項便捷功能，統一的 DBX 終端與遠端桌面工作台。",
       "contributions": {
         "io.dbx.remotex.connection": {
           "label": "终端远程X",

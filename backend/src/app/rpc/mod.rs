@@ -6,6 +6,7 @@ use super::*;
 use crate::platform::paths::*;
 
 pub(super) mod agent;
+pub(super) mod ai;
 pub(super) mod automation;
 pub(super) mod connections;
 pub(super) mod docker;
@@ -46,6 +47,7 @@ impl Plugin {
         match namespace {
             "contextMenu" => self.handle_tunnels(method, params, emitter),
             "otp" => self.handle_otp(method, params, emitter),
+            "ai" => self.handle_ai(method, params, emitter),
             "task" | "triggers" => self.handle_automation(method, params, emitter),
             "connection" | "keys" => self.handle_connections(method, params, emitter),
             "completion" => self.handle_exec(method, params, emitter),

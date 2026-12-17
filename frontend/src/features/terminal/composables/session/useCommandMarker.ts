@@ -61,6 +61,9 @@ export function useCommandMarker(options: CommandMarkerOptions) {
 const commandMarker = reactive({
   installed: false,
   active: false,
+  // 回车本地兜底提交（SSH 远端仅上报 D/A 退出码、没有 E/C 帧）：仅驱动 AI
+  // 输出采集与失败提示，不改变终端标记条的 active 语义。
+  submitted: false,
   command: "",
   exitCode: null as number | null,
   durationMs: null as number | null,
@@ -116,6 +119,7 @@ function resetCommandMarker() {
   setUserVarCwdEvent(null);
   commandMarker.installed = false;
   commandMarker.active = false;
+  commandMarker.submitted = false;
   commandMarker.command = "";
   commandMarker.exitCode = null;
   commandMarker.durationMs = null;
@@ -133,9 +137,17 @@ function resetCommandMarker() {
 }
 
 function applyCommandMarker(updates: Osc633StreamUpdates) {
+  const trackedCompletion =
+    updates.command !== undefined || commandMarker.active || commandMarker.submitted;
   if (updates.shellIntegrationInstalled !== undefined) commandMarker.installed = updates.shellIntegrationInstalled;
   if (updates.commandActive !== undefined) commandMarker.active = updates.commandActive;
-  if (updates.command !== undefined) commandMarker.command = updates.command;
+  if (updates.command !== undefined) {
+    commandMarker.command = updates.command;
+    commandMarker.submitted = false;
+  }
+  if (trackedCompletion && updates.lastExitCode !== undefined && updates.lastExitCode !== null) {
+    commandMarker.submitted = false;
+  }
   // A fresh "E" frame starts a new command: clear the previous result so the
   // strip flips to the running state. The "A" frame's lastExitCode=null reset
   // is ignored on purpose — the finished result stays visible at the prompt
@@ -173,6 +185,16 @@ function applyCommandMarker(updates: Osc633StreamUpdates) {
   } else if (updates.commandActive === false) {
     stopCommandMarkerTick();
   }
+  if (!trackedCompletion) {
+    // 无本次命令边界（空回车 / 提示符重绘 / Ctrl+C 后旧提示符 hook 重发 D 帧）：
+    // 忽略退出码与耗时，避免旧命令的修复条被重复弹出或污染标记条。
+    if (updates.cwd !== undefined) {
+      commandMarker.cwd = updates.cwd;
+      if (updates.cwd) terminalCwd.value = updates.cwd;
+      if (isLocalMode.value) localLastCwd.value = updates.cwd;
+    }
+    return;
+  }
   if (updates.lastExitCode !== undefined && updates.lastExitCode !== null) commandMarker.exitCode = updates.lastExitCode;
   if (updates.lastCommandDuration !== undefined) commandMarker.durationMs = updates.lastCommandDuration;
   // 富元数据采集（批 4d）：D 帧的退出码/时长归档到命令 → 元数据映射（Warp
@@ -194,6 +216,24 @@ function applyCommandMarker(updates: Osc633StreamUpdates) {
   }
 }
 
+  /** 回车提交兜底（无 633 E/C 帧的 SSH 会话）：立即进入输出采集与新命令
+   *  边界，记录命令行供 D 帧退出码到达时触发失败提示。 */
+  function beginSubmittedCommand(command: string) {
+    const trimmed = command.trim();
+    if (!trimmed) return;
+    commandMarker.command = trimmed;
+    commandMarker.exitCode = null;
+    commandMarker.durationMs = null;
+    commandMarker.submitted = true;
+    lastTerminalCommand.value = trimmed;
+    if (commandMarker.installed) {
+      commandMarker.active = true;
+      commandMarker.startedAt = Date.now();
+      startCommandMarkerTick(commandMarker.startedAt);
+    }
+    beginAiCommand();
+  }
+
   return {
     commandMarker,
     commandMarkerElapsed,
@@ -202,5 +242,6 @@ function applyCommandMarker(updates: Osc633StreamUpdates) {
     startCommandMarkerTick,
     stopCommandMarkerTick,
     applyCommandMarker,
+    beginSubmittedCommand,
   };
 }

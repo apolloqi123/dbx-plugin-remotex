@@ -53,6 +53,31 @@ describe("SftpTreePane", () => {
     expect(rowEl.element.lastElementChild?.classList.contains("sftp-tree-info")).toBe(true);
   });
 
+  it("marks rows whose filename would cover the meta block", async () => {
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const rect = (left: number, width: number) =>
+        ({ left, top: 0, right: left + width, bottom: 16, x: left, y: 0, width, height: 16, toJSON: () => ({}) }) as DOMRect;
+      if (this.classList.contains("sftp-tree-name")) {
+        return rect(10, this.textContent === "short.txt" ? 30 : 120);
+      }
+      if (this.classList.contains("sftp-tree-meta")) return rect(100, 80);
+      return original.call(this);
+    });
+    try {
+      const file = makeNode("/a-long-file-name.txt");
+      const short = makeNode("/short.txt");
+      const wrapper = mountPane([row(file), row(short)]);
+      await nextTick();
+      const rows = wrapper.findAll(".sftp-tree-row");
+      expect(rows[0].classes()).toContain("is-meta-covered");
+      expect(rows[1].classes()).not.toContain("is-meta-covered");
+      wrapper.unmount();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("renders a link icon for symlinks and a lossy warning", () => {
     const link = makeNode("/shortcut", "symlink", { entry: { ...makeEntry("/shortcut", "symlink", true) } });
     const wrapper = mountPane([row(link)]);

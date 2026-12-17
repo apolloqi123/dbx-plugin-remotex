@@ -1,6 +1,6 @@
 // AI 请求构造器单测（Warp AI 对齐批）：桥请求形状与上下文装配契约。
 import { describe, expect, it } from "vitest";
-import { buildAiAssistRequest, buildAiFixPrompt, buildAiFixRequest, buildAiSearchPrompt, buildAiSearchRequest } from "./aiRequests";
+import { buildAiAssistRequest, buildAiFixAssistantPrompt, buildAiFixPrompt, buildAiFixRequest, buildAiSearchPrompt, buildAiSearchRequest } from "./aiRequests";
 
 describe("buildAiSearchRequest", () => {
   it("ask 模式 + send，query 同时进 prompt 与 context", () => {
@@ -63,6 +63,29 @@ describe("buildAiFixRequest", () => {
     const request = buildAiFixRequest({ command: "x", exitCode: 1, output: "", context: {} });
     expect(request.prompt).toContain("(no output captured)");
     expect(request.context).toMatchObject({ output: "" });
+  });
+});
+
+describe("buildAiFixAssistantPrompt", () => {
+  it("携带命令、退出码与输出快照，空输出显式占位", () => {
+    const prompt = buildAiFixAssistantPrompt({ command: "grep -rn 8032 /etc/nginx", exitCode: 2, output: "No such file" });
+    expect(prompt).toContain("grep -rn 8032 /etc/nginx");
+    expect(prompt).toContain("Exit code: 2");
+    expect(prompt).toContain("No such file");
+    expect(prompt).toContain("Diagnose the failure");
+    expect(prompt).not.toContain("first line = the exact corrected command");
+    expect(buildAiFixAssistantPrompt({ command: "x", exitCode: 1, output: "" })).toContain("(no output captured)");
+  });
+
+  it("回复语言跟随 DBX 界面 locale", () => {
+    const zh = buildAiFixAssistantPrompt({ command: "grep x", exitCode: 2, output: "", locale: "zh-CN" });
+    expect(zh).toContain("Simplified Chinese");
+    expect(zh).toContain("DBX UI locale: zh-CN");
+    const en = buildAiFixAssistantPrompt({ command: "grep x", exitCode: 2, output: "", locale: "en" });
+    expect(en).toContain("Reply in English");
+    const tw = buildAiFixAssistantPrompt({ command: "grep x", exitCode: 2, output: "", locale: "zh-TW" });
+    expect(tw).toContain("Traditional Chinese");
+    expect(tw).not.toContain("Simplified Chinese");
   });
 });
 

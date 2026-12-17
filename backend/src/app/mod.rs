@@ -65,6 +65,9 @@ struct Plugin {
     /// workbench re-init; an attach to the same session cancels it.
     pending_ssh_session_closes: Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
     lifecycle_grace_seq: AtomicU64,
+    /// AI assistant execution plane: pending approvals + the local-agent
+    /// probe cache (`ai/*` RPC, panel on the workbench right sidebar).
+    ai: std::sync::Arc<crate::features::ai_assistant::AiAssistantRuntime>,
     /// Scheduler Task Provider（io.dbx.remotex.tasks）：固定 task/* RPC 面
     /// （validate/execute/start/stop/status）与常驻会话监管，见
     /// src/task_provider.rs 与冻结契约 ADR §6。

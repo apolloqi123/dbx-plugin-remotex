@@ -63,6 +63,7 @@ import { handleRdpInvoke } from "./mock/host/rdp";
 import { handleRemoteFilesInvoke } from "./mock/host/remoteFiles";
 import { handleOtpInvoke } from "./mock/host/otp";
 import { aiConversations, aiGenerations, getAiRecommendationStats, handleAiHostRequest } from "./mock/host/ai";
+import { handleAiAssistantInvoke } from "./mock/host/aiAssistant";
 
 const fileDragStateListeners = new Set<(active: boolean, position?: { x: number; y: number }) => void>();
 
@@ -97,6 +98,7 @@ const invokeHandlers: Array<(method: string, params?: unknown) => Promise<unknow
   handleRdpInvoke,
   handleRemoteFilesInvoke,
   handleOtpInvoke,
+  async (method, params) => handleAiAssistantInvoke(method, params),
 ];
 
 const invoke: DbxPluginApi["invoke"] = async <T = unknown>(method: string, params?: unknown) => {
@@ -205,7 +207,11 @@ window.dbxPlugin = {
   // 与真实 web 宿主同形由 localStorage 兜底（键名不变；字符串值原样、对象 JSON
   // 编码），刷新/重开不丢——?render=dom / mock 走查依赖该语义；opaque origin
   // 等不可用场景退化为内存 Map。get 未命中返回 null，set(undefined) 归一化为 null。
-  capabilities: { storage: true, ...(aiPanelOn ? { ai: true } : {}), ...(aiCompletionOn ? { aiCompletion: true, aiRecommendations: true } : {}) },
+  capabilities: {
+    storage: true,
+    ...(aiPanelOn ? { ai: true } : {}),
+    ...(aiCompletionOn ? { aiCompletion: true, aiModelDiscovery: true, aiRecommendations: true } : {}),
+  },
   storage: (() => {
     let ls: Storage | null = null;
     try {

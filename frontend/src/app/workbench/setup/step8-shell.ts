@@ -29,7 +29,7 @@ export function installWorkbenchShell(deps: Deps) {
   agentModeOpen, agentPromptHead, agentPromptQueue, agentRunning, appearance,
   applyChosenDirAsDefault, askDownloadTarget, attrsMode, attrsTarget, auditClearOpen, auditClearSubmitting,
   auditOpen, batchDeleteOpen, batchDeleteSubmitting, canWrite, clearSftpDetailCache,
-  closeAttributes, closeDockerPane, closePreview, closeRightPanel, commandHistory,
+  beginSubmittedCommand, closeAttributes, closeDockerPane, closePreview, closeRightPanel, commandHistory,
   confirmRiskyPaste, connectLog, connected, connection, connectionId, connectionReadOnly, currentPath, customEditorOpen,
   deleteTarget, diskUsage, dockerPaneOpen, downloadConflictPrompt, downloadPrompt, dropUploadPrompt,
   editorPaneContainsFocus, fileMenu, folderPickerTarget, forwardsMenuOpen, handleWatchModified, hasEditorTabs, hostKeyPrompt,
@@ -158,6 +158,7 @@ export function installWorkbenchShell(deps: Deps) {
     pushTerminalCommandHistory,
     confirmRiskyPaste,
     terminalInputQueue,
+    onSubmittedCommand: (command) => beginSubmittedCommand(command),
     closeOtherPopovers: closeToolbarPopovers,
   });
 

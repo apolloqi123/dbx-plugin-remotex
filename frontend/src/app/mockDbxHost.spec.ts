@@ -439,12 +439,36 @@ describe("mockDbxHost fixture", () => {
   // docker/list 契约一致），?docker=off|sudo 两个探针叙事可切换。
   it("docker family mocks mirror the sidecar payload contract with off/sudo knobs", async () => {
     const plugin = await loadMock("");
-    const listed = await plugin.invoke("docker/list", {}) as { available: boolean; needsSudo: boolean; containers: Array<Record<string, unknown>> };
+    const listed = await plugin.invoke("docker/list", {}) as {
+      available: boolean;
+      needsSudo: boolean;
+      containers: Array<Record<string, unknown>>;
+      images: Array<Record<string, unknown>>;
+      volumes: Array<Record<string, unknown>>;
+      networks: Array<Record<string, unknown>>;
+    };
     expect(listed.available).toBe(true);
     expect(listed.needsSudo).toBe(false);
     expect(listed.containers.length).toBeGreaterThan(2);
-    for (const key of ["id", "name", "image", "state", "status", "ports", "createdAt"]) {
+    for (const key of ["id", "name", "image", "state", "status", "ports", "createdAt", "command"]) {
       expect(key in listed.containers[0]).toBe(true);
+    }
+    const resources = await plugin.invoke("docker/resources", {}) as {
+      images: Array<Record<string, unknown>>;
+      volumes: Array<Record<string, unknown>>;
+      networks: Array<Record<string, unknown>>;
+    };
+    expect(resources.images.length).toBeGreaterThan(2);
+    expect(resources.volumes.length).toBeGreaterThan(2);
+    expect(resources.networks.length).toBeGreaterThan(2);
+    for (const key of ["id", "repository", "tag", "size", "createdAt"]) {
+      expect(key in resources.images[0]).toBe(true);
+    }
+    for (const key of ["name", "driver", "mountpoint", "scope"]) {
+      expect(key in resources.volumes[0]).toBe(true);
+    }
+    for (const key of ["id", "name", "driver", "scope"]) {
+      expect(key in resources.networks[0]).toBe(true);
     }
     // 状态枚举覆盖：表格状态徽标四色（running/exited/paused/unknown）。
     expect(new Set(listed.containers.map((row) => row.state))).toEqual(new Set(["running", "exited", "paused"]));
@@ -503,9 +527,9 @@ describe("mockDbxHost fixture", () => {
 
   it("docker fixture knobs switch the probe narrative (off = missing CLI, sudo = denied socket)", async () => {
     const off = await (await loadMock("?docker=off")).invoke("docker/list", {}) as { available: boolean; needsSudo: boolean; containers: unknown[] };
-    expect(off).toEqual({ available: false, needsSudo: false, containers: [] });
+    expect(off).toEqual({ available: false, needsSudo: false, containers: [], images: [], volumes: [], networks: [] });
     const sudo = await (await loadMock("?docker=sudo")).invoke("docker/list", {}) as { available: boolean; needsSudo: boolean; containers: unknown[] };
-    expect(sudo).toEqual({ available: false, needsSudo: true, containers: [] });
+    expect(sudo).toEqual({ available: false, needsSudo: true, containers: [], images: [], volumes: [], networks: [] });
     // off 叙事下动作直接失败（面板 actionFailed 错误态走查）。
     await expect((await loadMock("?docker=off")).invoke("docker/action", { containerId: "d4a7c9f1e2b3", action: "stop" })).rejects.toThrow(/docker CLI not found/);
   });

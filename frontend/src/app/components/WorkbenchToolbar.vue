@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { CSSProperties } from "vue";
+import { onBeforeUnmount, watch, type CSSProperties } from "vue";
+import { Bot, X } from "@lucide/vue";
 import { AGENT_MODES } from "../../features/agent/lib/agentTerminal";
 import type { AgentTerminalMode } from "../../features/agent/lib/agentTerminal";
 import type { QuickCommand, QuickCommandGroup } from "../../features/quick-commands/lib/quickCommands";
@@ -21,6 +22,15 @@ import VncToolbarControls from "./VncToolbarControls.vue";
 import SessionMenu from "./SessionMenu.vue";
 import TransferPopover from "./TransferPopover.vue";
 import type { SshWorkbenchPaneOrder } from "../lib/workbenchLayout";
+import { TOOLBAR_SECTIONS, toolbarKeyVisible, type ToolbarItemKey } from "../lib/toolbarOrder";
+import {
+  aiEntryIntroOpen,
+  dismissAiEntryIntro,
+  finishAiEntryIntro,
+  hideAiEntryIntro,
+  openAiEntryIntro,
+} from "../../features/aiAssistant/lib/onboarding";
+import { useToolbarDrag } from "../workbench/composables/useToolbarDrag";
 import type {
   DockConnectionEntry,
   LocalShellEntry,
@@ -197,6 +207,7 @@ const {
   toggleForwardsMenu,
   applyAgentMode,
   toggleMetricsPanel,
+  toggleAiPanel,
   toggleRecording,
   toggleRecordings,
   cancelRecordCountdown,
@@ -215,11 +226,65 @@ const {
 } = props.actions;
 const recordingActions = { toggleRecording, toggleRecordings, cancelRecordCountdown };
 
+/** 刚打开 SSH 服务器连接时，先提示 AI 助手入口；点击图标或提示按钮打开面板并进入功能引导。 */
+function aiEntryEligible(): boolean {
+  return (
+    props.connected &&
+    !props.localUiMode &&
+    !props.isLocalMode &&
+    !props.isRdpConnection &&
+    !props.isVncConnection &&
+    !props.isSerialMode &&
+    !props.isTelnetMode
+  );
+}
+
+watch(
+  () => [aiEntryEligible(), props.sftpPaneOpen, props.rightPanelView] as const,
+  ([eligible, paneOpen, view]) => {
+    if (paneOpen && view === "ai") {
+      finishAiEntryIntro();
+      return;
+    }
+    if (!eligible) {
+      hideAiEntryIntro();
+      return;
+    }
+    openAiEntryIntro();
+  },
+  { immediate: true },
+);
+
+function openAiFromEntry() {
+  finishAiEntryIntro();
+  toggleAiPanel();
+}
+
+onBeforeUnmount(hideAiEntryIntro);
+
 function openForwardManager(mode: "add" | "manage") {
   forwardsMenuOpen.value = false;
   forwardsFocusForm.value = mode === "add";
   forwardsOpen.value = true;
 }
+
+// 工具条图标拖动排序：可见性与分组分隔线语义在此，交互逻辑在 useToolbarDrag。
+function isToolbarKeyVisible(key: string): boolean {
+  return toolbarKeyVisible(key, {
+    rdpOrVnc: props.isRdpConnection || props.isVncConnection,
+    serial: props.isSerialMode,
+    local: props.localUiMode,
+    telnet: props.isTelnetMode,
+    vnc: props.isVncMode,
+  });
+}
+
+function toolbarSection(key: string): string {
+  return TOOLBAR_SECTIONS[key as ToolbarItemKey] ?? "";
+}
+
+const { dragKey, toolbarActionsEl, visibleToolbarKeys, onItemPointerDown, onToolbarKeydown } =
+  useToolbarDrag(isToolbarKeyVisible);
 </script>
 
 <template>
@@ -254,16 +319,8 @@ function openForwardManager(mode: "add" | "manage") {
         @measure="measureLatency"
       />
     </div>
-    <div class="toolbar-actions">
-      <!-- —— 视图段（分栏互换 / 字号）：SFTP 面板入口已移到右缘文件组；
-           连接协议门控（!isRdpConnection && !isVncConnection）在组级判一次，RDP 连接下整组不渲染。 -->
-      <template v-if="!isRdpConnection && !isVncConnection">
-        <button class="icon-button icon-neutral" :title="paneOrder === 'terminal-left' ? t('moveSftpLeft') : t('moveTerminalLeft')" :aria-label="paneOrder === 'terminal-left' ? t('moveSftpLeft') : t('moveTerminalLeft')" @click="togglePaneOrder"><WorkbenchGlyph name="pane-swap" /></button>
-        <button class="icon-button" :title="t('terminalFontDecrease')" :aria-label="t('terminalFontDecrease')" @click="adjustTerminalZoom(-1)"><span class="font-step-label" aria-hidden="true">A−</span></button>
-        <button class="icon-button" :title="t('terminalFontIncrease')" :aria-label="t('terminalFontIncrease')" @click="adjustTerminalZoom(1)"><span class="font-step-label" aria-hidden="true">A+</span></button>
-      </template>
-      <!-- —— RDP 独立工具组（isRdpMode 会话激活期）：缩放三档 + 桌面分辨率 +
-           大文本粘贴 + 断开。与 SSH 组互斥、各判一次门控。 -->
+    <div ref="toolbarActionsEl" class="toolbar-actions">
+      <!-- —— RDP/VNC 独立工具组（不可排序）：与 SSH 工具组互斥。 -->
       <RdpToolbarControls
         v-if="isRdpMode"
         v-model:rdp-scale-mode="rdpScaleMode"
@@ -288,8 +345,6 @@ function openForwardManager(mode: "add" | "manage") {
         :rdp-typing-total="rdpTypingTotal"
         :actions="actions"
       />
-      <!-- —— VNC 独立工具组（isVncMode 会话激活期）：缩放三档 + 桌面分辨率 +
-           断开。与 SSH 组互斥、与 RDP 组互斥。 -->
       <VncToolbarControls
         v-if="isVncMode"
         v-model:vnc-scale-mode="vncScaleMode"
@@ -305,138 +360,139 @@ function openForwardManager(mode: "add" | "manage") {
         :vnc-desktop-size="vncDesktopSize"
         :actions="actions"
       />
-      <!-- 工具条语义分组分隔线：两侧（视图段/会话菜单）在 SSH 与远程桌面两种
-           形态下都各有一侧可见，永远不会成为孤儿分隔符。 -->
-      <span class="toolbar-separator" aria-hidden="true" />
-      <!-- 会话下拉：新建 / 复制 / 命令会话 / 本地终端 / Shell 选项 / 导入会话
-           收敛为单入口。Shell 选项为同弹层视图切换（数据与 local/shells/list
-           懒加载逻辑不变）。 -->
-      <SessionMenu
-        v-model:session-menu-open="sessionMenuOpen"
-        v-model:session-menu-shell-open="sessionMenuShellOpen"
-        v-model:session-menu-shell-pick-open="sessionMenuShellPickOpen"
-        v-model:local-shell-surface-open="localShellSurfaceOpen"
-        :t="t"
-        :connection-id="connectionId"
-        :connected="connected"
-        :local-ui-mode="localUiMode"
-        :is-rdp-connection="isRdpConnection"
-        :is-vnc-connection="isVncConnection"
-        :is-rdp-mode="isRdpMode"
-        :is-vnc-mode="isVncMode"
-        :is-serial-mode="isSerialMode"
-        :is-telnet-mode="isTelnetMode"
-        :local-shell-restored="localShellRestored"
-        :is-local-mode="isLocalMode"
-        :local-shells="localShells"
-        :local-shells-loading="localShellsLoading"
-        :local-shell-pref="localShellPref"
-        :local-shell-integration-pref="localShellIntegrationPref"
-        :selected-shell-injectable="selectedShellInjectable"
-        :local-shell-cwd-pref="localShellCwdPref"
-        :local-shell-env-pref="localShellEnvPref"
-        :local-state="localState"
-        :can-open-local-tab="canOpenLocalTab"
-        :dock-connections="dockConnections"
-        :actions="actions"
-        @open-import="importPanelOpen = true"
-      />
-      <!-- —— SSH 工具组·连接运维 / 效率 / 录制 / 右缘固定组：组级
-           !isRdpConnection && !isVncConnection 判一次；组内按钮只保留 localUiMode/isSerialMode
-           等自身条件。右缘固定组按「设置 → 审计 → SFTP 面板 → 传输 →
-           容器 → 指标」从右往左排列，SFTP 面板与传输紧邻。 -->
-      <template v-if="!isRdpConnection && !isVncConnection">
-      <!-- 本地 shell 没有 SSH 会话，运维组为空：分隔线随组隐藏，避免双分隔线。 -->
-      <span v-if="!localUiMode || isSerialMode" class="toolbar-separator" aria-hidden="true" />
-      <!-- 连接与运维 -->
-      <!-- 串口文件上传入口（NyaTerm 对齐 P0-3）：仅串口模式可用；传输中禁发。 -->
-      <button v-if="isSerialMode" class="icon-button icon-emerald" :title="t('serial.upload.open')" :aria-label="t('serial.upload.open')" :disabled="serialUploadBusy" @click="serialUploadDialogOpen = true"><WorkbenchGlyph name="upload-file" /></button>
-      <button v-if="!localUiMode" class="icon-button icon-emerald" :title="t('reconnect')" :aria-label="t('reconnect')" :disabled="terminalState === 'connecting' && !reconnectPending" @click="reconnectNow"><WorkbenchGlyph name="reconnect" /></button>
-      <!-- 一键 sudo -v：向当前 PTY 写入命令刷新 sudo 凭据缓存。 -->
-      <button v-if="!localUiMode" class="icon-button icon-emerald" :title="t('sudoRefresh.title')" :aria-label="t('sudoRefresh.title')" :disabled="!connected" @click="sendSudoRefresh"><WorkbenchGlyph name="sudo-shield" /></button>
-      <!-- 端口转发入口：点击先出快捷弹层，运行中数量直接标在图标上。 -->
-      <div v-if="!localUiMode && !isSerialMode && !isTelnetMode && !isVncMode">
-        <Popover :open="forwardsMenuOpen" @update:open="(open) => { if (!open) forwardsMenuOpen = false; }">
-          <PopoverAnchor as-child>
-            <button
-              class="icon-button forward-toolbar-button"
-              :class="forwards.summary.value.running ? 'icon-cyan is-active' : 'icon-cyan'"
-              :title="t('forwards.title')"
-              :aria-label="t('forwards.title')"
-              :aria-pressed="forwardsMenuOpen"
-              :disabled="!connectionId"
-              @pointerdown.stop
-              @click.stop="toggleForwardsMenu"
-            >
-              <WorkbenchGlyph name="forwards" />
-              <span v-if="forwards.summary.value.running" class="toolbar-count">{{ forwards.summary.value.running }}</span>
-            </button>
-          </PopoverAnchor>
-          <PopoverContent class="popover forward-menu-popover" align="end" :side-offset="5">
-            <PortForwardMenu :controller="forwards" :t="t" @add="openForwardManager('add')" @manage="openForwardManager('manage')" />
-          </PopoverContent>
-        </Popover>
-      </div>
-      <span class="toolbar-separator" aria-hidden="true" />
-      <!-- 效率工具：快命令 → 批量发送 → Agent 模式 -->
-      <QuickCommandsMenu
-        v-model:quick-menu-open="quickMenuOpen"
-        :t="t"
-        :connected="connected"
-        :quick-commands="quickCommands"
-        :quick-groups="quickGroups"
-        :quick-saving="quickSaving"
-        :quick-importing="quickImporting"
-        :actions="actions"
-      />
-      <button v-if="!localUiMode" class="icon-button icon-neutral" :class="{ 'is-active': batchSendBarOpen }" :title="t('batchSendTitle')" :aria-label="t('batchSendTitle')" :aria-pressed="batchSendBarOpen" :disabled="!connected" @click="toggleBatchBar"><WorkbenchGlyph name="batch-send" /></button>
-      <div>
-        <Popover :open="agentModeOpen" @update:open="(open) => { if (!open) agentModeOpen = false; }">
-          <PopoverAnchor as-child>
-            <button class="icon-button" :class="agentMode === 'off' ? 'icon-neutral' : 'icon-emerald is-active'" :title="t('agentTerminalQuickHint')" :aria-label="t('agentTerminalQuickHint')" :aria-pressed="agentMode !== 'off'" :disabled="!connected" @pointerdown.stop @click.stop="toggleAgentModeMenu"><WorkbenchGlyph name="agent" /></button>
-          </PopoverAnchor>
-          <PopoverContent class="popover agent-mode-popover" align="end" :side-offset="5">
-          <h3>{{ t("agentTerminalSection") }}</h3>
-          <label v-for="mode in AGENT_MODES" :key="mode" class="agent-mode-option">
-            <input type="radio" name="agent-mode" :checked="agentMode === mode" :disabled="agentModeBusy" @change="applyAgentMode(mode)" />
-            <span>{{ t(`agentTerminal${mode === "off" ? "Off" : mode === "auto" ? "Auto" : "Strict"}`) }}</span>
-          </label>
-          <p class="muted agent-mode-note">{{ agentModeHint }}</p>
-          </PopoverContent>
-        </Popover>
-      </div>
-      <span class="toolbar-separator" aria-hidden="true" />
-      <!-- 录制 -->
-      <RecordingMenu
-        :t="t"
-        :can-record="!!recordingTarget"
-        :recording-active="recordingActive"
-        :record-countdown="recordCountdown"
-        :recording-elapsed-sec="recordingElapsedSec"
-        :recordings-count="recordingsCount"
-        :recordings-open="recordingsOpen"
-        :actions="recordingActions"
-      />
-      <span class="toolbar-separator" aria-hidden="true" />
-      <!-- 右缘固定组（从右往左：设置 → 审计 → SFTP 面板 → 传输 → 容器 → 指标）：
-           指标/容器一组，传输/SFTP 面板紧邻，审计/设置固定在右缘。 -->
-      <button class="icon-button icon-emerald" :class="{ 'is-active': sftpPaneOpen && rightPanelView === 'metrics' }" :title="t('metrics')" :aria-label="t('metrics')" :aria-pressed="sftpPaneOpen && rightPanelView === 'metrics'" :disabled="!connected" @click="toggleMetricsPanel"><WorkbenchGlyph name="metrics" /></button>
-      <!-- 容器管理底部分屏入口（鲸鱼 logo）：独立开关，不占用右侧栏、不与
-           SFTP/指标互斥；local 模式保留——本机 daemon（Docker
-           Desktop/OrbStack）场景照常可用。面板自治，收起即卸载停轮询。 -->
-      <button class="icon-button icon-blue" :class="{ 'is-active': dockerPaneOpen }" :title="t('docker.toolbarTitle')" :aria-label="t('docker.toolbarTitle')" :aria-pressed="dockerPaneOpen" @click.stop="toggleDockerPane"><DockerWhaleLogo /></button>
-      <span class="toolbar-separator" aria-hidden="true" />
-      <div>
-        <!-- 历史卡右键菜单（ContextMenu）打开时忽略弹层的外点关闭请求：
-             菜单项 pointerdown 相对弹层是"外部"，不加守卫会在 select 前把宿主弹层
-             连同菜单一起卸载，动作丢失。 -->
-        <button class="icon-button icon-blue" :title="t('transfers')" :aria-label="t('transfers')" @pointerdown.stop @click.stop="toggleTransferPanel"><WorkbenchGlyph name="transfers" /><span v-if="activeTransfers" class="activity-dot" /></button>
-      </div>
-      <button v-if="!localUiMode" class="icon-button icon-cyan" :class="{ 'is-active': sftpPaneOpen && sftpViewActive }" :title="sftpPaneOpen && sftpViewActive ? t('sftpPane.close') : t('sftpPane.open')" :aria-label="sftpPaneOpen && sftpViewActive ? t('sftpPane.close') : t('sftpPane.open')" :aria-pressed="sftpPaneOpen && sftpViewActive" @click="toggleSftpPane"><WorkbenchGlyph :name="sftpPaneOpen && sftpViewActive ? 'panel-close' : 'panel-sftp'" /></button>
-      <span class="toolbar-separator" aria-hidden="true" />
-      <!-- 设置弹窗承载 SSH/SFTP/终端专属分节；审计日志只记录 SSH/SFTP 操作。 -->
-      <button class="icon-button icon-amber" :title="t('auditLog.title')" :aria-label="t('auditLog.title')" @click="openAuditLog"><WorkbenchGlyph name="audit" /></button>
-      <button class="icon-button icon-violet" :title="t('settings')" :aria-label="t('settings')" @click="openSettings"><WorkbenchGlyph name="settings" /></button>
+      <!-- —— SSH/本地工具条图标统一走可拖动排序列表；分组分隔线按当前顺序动态穿插。 -->
+      <template v-for="(key, index) in visibleToolbarKeys" :key="key">
+        <span
+          v-if="(index > 0 && toolbarSection(key) !== toolbarSection(visibleToolbarKeys[index - 1])) || (index === 0 && (isRdpConnection || isVncConnection))"
+          class="toolbar-separator"
+          aria-hidden="true"
+        />
+        <div
+          class="toolbar-item"
+          :data-toolbar-key="key"
+          :class="{
+            'is-sortable': visibleToolbarKeys.length > 1,
+            'is-dragging': dragKey === key,
+          }"
+          @pointerdown.capture="onItemPointerDown($event, key)"
+          @keydown="onToolbarKeydown($event, key)"
+        >
+          <button v-if="key === 'pane-swap'" class="icon-button icon-neutral" :title="paneOrder === 'terminal-left' ? t('moveSftpLeft') : t('moveTerminalLeft')" :aria-label="paneOrder === 'terminal-left' ? t('moveSftpLeft') : t('moveTerminalLeft')" @click="togglePaneOrder"><WorkbenchGlyph name="pane-swap" /></button>
+          <button v-else-if="key === 'zoom-out'" class="icon-button" :title="t('terminalFontDecrease')" :aria-label="t('terminalFontDecrease')" @click="adjustTerminalZoom(-1)"><span class="font-step-label" aria-hidden="true">A−</span></button>
+          <button v-else-if="key === 'zoom-in'" class="icon-button" :title="t('terminalFontIncrease')" :aria-label="t('terminalFontIncrease')" @click="adjustTerminalZoom(1)"><span class="font-step-label" aria-hidden="true">A+</span></button>
+          <SessionMenu
+            v-else-if="key === 'session'"
+            v-model:session-menu-open="sessionMenuOpen"
+            v-model:session-menu-shell-open="sessionMenuShellOpen"
+            v-model:session-menu-shell-pick-open="sessionMenuShellPickOpen"
+            v-model:local-shell-surface-open="localShellSurfaceOpen"
+            :t="t"
+            :connection-id="connectionId"
+            :connected="connected"
+            :local-ui-mode="localUiMode"
+            :is-rdp-connection="isRdpConnection"
+            :is-vnc-connection="isVncConnection"
+            :is-rdp-mode="isRdpMode"
+            :is-vnc-mode="isVncMode"
+            :is-serial-mode="isSerialMode"
+            :is-telnet-mode="isTelnetMode"
+            :local-shell-restored="localShellRestored"
+            :is-local-mode="isLocalMode"
+            :local-shells="localShells"
+            :local-shells-loading="localShellsLoading"
+            :local-shell-pref="localShellPref"
+            :local-shell-integration-pref="localShellIntegrationPref"
+            :selected-shell-injectable="selectedShellInjectable"
+            :local-shell-cwd-pref="localShellCwdPref"
+            :local-shell-env-pref="localShellEnvPref"
+            :local-state="localState"
+            :can-open-local-tab="canOpenLocalTab"
+            :dock-connections="dockConnections"
+            :actions="actions"
+            @open-import="importPanelOpen = true"
+          />
+          <button v-else-if="key === 'serial-upload'" class="icon-button icon-emerald" :title="t('serial.upload.open')" :aria-label="t('serial.upload.open')" :disabled="serialUploadBusy" @click="serialUploadDialogOpen = true"><WorkbenchGlyph name="upload-file" /></button>
+          <button v-else-if="key === 'reconnect'" class="icon-button icon-emerald" :title="t('reconnect')" :aria-label="t('reconnect')" :disabled="terminalState === 'connecting' && !reconnectPending" @click="reconnectNow"><WorkbenchGlyph name="reconnect" /></button>
+          <button v-else-if="key === 'sudo'" class="icon-button icon-emerald" :title="t('sudoRefresh.title')" :aria-label="t('sudoRefresh.title')" :disabled="!connected" @click="sendSudoRefresh"><WorkbenchGlyph name="sudo-shield" /></button>
+          <div v-else-if="key === 'forwards'">
+            <Popover :open="forwardsMenuOpen" @update:open="(open) => { if (!open) forwardsMenuOpen = false; }">
+              <PopoverAnchor as-child>
+                <button
+                  class="icon-button forward-toolbar-button"
+                  :class="forwards.summary.value.running ? 'icon-cyan is-active' : 'icon-cyan'"
+                  :title="t('forwards.title')"
+                  :aria-label="t('forwards.title')"
+                  :aria-pressed="forwardsMenuOpen"
+                  :disabled="!connectionId"
+                  @pointerdown.stop
+                  @click.stop="toggleForwardsMenu"
+                >
+                  <WorkbenchGlyph name="forwards" />
+                  <span v-if="forwards.summary.value.running" class="toolbar-count">{{ forwards.summary.value.running }}</span>
+                </button>
+              </PopoverAnchor>
+              <PopoverContent class="popover forward-menu-popover" align="end" :side-offset="5">
+                <PortForwardMenu :controller="forwards" :t="t" @add="openForwardManager('add')" @manage="openForwardManager('manage')" />
+              </PopoverContent>
+            </Popover>
+          </div>
+          <QuickCommandsMenu
+            v-else-if="key === 'quick-commands'"
+            v-model:quick-menu-open="quickMenuOpen"
+            :t="t"
+            :connected="connected"
+            :quick-commands="quickCommands"
+            :quick-groups="quickGroups"
+            :quick-saving="quickSaving"
+            :quick-importing="quickImporting"
+            :actions="actions"
+          />
+          <button v-else-if="key === 'batch-send'" class="icon-button icon-neutral" :class="{ 'is-active': batchSendBarOpen }" :title="t('batchSendTitle')" :aria-label="t('batchSendTitle')" :aria-pressed="batchSendBarOpen" :disabled="!connected" @click="toggleBatchBar"><WorkbenchGlyph name="batch-send" /></button>
+          <div v-else-if="key === 'agent'">
+            <Popover :open="agentModeOpen" @update:open="(open) => { if (!open) agentModeOpen = false; }">
+              <PopoverAnchor as-child>
+                <button class="icon-button" :class="agentMode === 'off' ? 'icon-neutral' : 'icon-emerald is-active'" :title="t('agentTerminalQuickHint')" :aria-label="t('agentTerminalQuickHint')" :aria-pressed="agentMode !== 'off'" :disabled="!connected" @pointerdown.stop @click.stop="toggleAgentModeMenu"><WorkbenchGlyph name="agent" /></button>
+              </PopoverAnchor>
+              <PopoverContent class="popover agent-mode-popover" align="end" :side-offset="5">
+                <h3>{{ t("agentTerminalSection") }}</h3>
+                <label v-for="mode in AGENT_MODES" :key="mode" class="agent-mode-option">
+                  <input type="radio" name="agent-mode" :checked="agentMode === mode" :disabled="agentModeBusy" @change="applyAgentMode(mode)" />
+                  <span>{{ t(`agentTerminal${mode === "off" ? "Off" : mode === "auto" ? "Auto" : "Strict"}`) }}</span>
+                </label>
+                <p class="muted agent-mode-note">{{ agentModeHint }}</p>
+              </PopoverContent>
+            </Popover>
+          </div>
+          <RecordingMenu
+            v-else-if="key === 'record'"
+            :t="t"
+            :can-record="!!recordingTarget"
+            :recording-active="recordingActive"
+            :record-countdown="recordCountdown"
+            :recording-elapsed-sec="recordingElapsedSec"
+            :recordings-count="recordingsCount"
+            :recordings-open="recordingsOpen"
+            :actions="recordingActions"
+          />
+          <button v-else-if="key === 'metrics'" class="icon-button icon-emerald" :class="{ 'is-active': sftpPaneOpen && rightPanelView === 'metrics' }" :title="t('metrics')" :aria-label="t('metrics')" :aria-pressed="sftpPaneOpen && rightPanelView === 'metrics'" :disabled="!connected" @click="toggleMetricsPanel"><WorkbenchGlyph name="metrics" /></button>
+          <button v-else-if="key === 'docker'" class="icon-button icon-blue" :class="{ 'is-active': dockerPaneOpen }" :title="t('docker.toolbarTitle')" :aria-label="t('docker.toolbarTitle')" :aria-pressed="dockerPaneOpen" @click.stop="toggleDockerPane"><DockerWhaleLogo /></button>
+          <button v-else-if="key === 'transfers'" class="icon-button icon-blue" :title="t('transfers')" :aria-label="t('transfers')" @pointerdown.stop @click.stop="toggleTransferPanel"><WorkbenchGlyph name="transfers" /><span v-if="activeTransfers" class="activity-dot" /></button>
+          <template v-else-if="key === 'ai'">
+            <button class="icon-button icon-violet" :class="{ 'is-active': sftpPaneOpen && rightPanelView === 'ai', 'ai-entry-target': aiEntryIntroOpen }" :title="t('aiPanel.title')" :aria-label="t('aiPanel.title')" :aria-pressed="sftpPaneOpen && rightPanelView === 'ai'" :disabled="(!connected && !localUiMode) || isTelnetMode || isSerialMode" @click="openAiFromEntry"><Bot :size="16" /></button>
+            <div v-if="aiEntryIntroOpen" class="ai-entry" role="status">
+              <div class="ai-entry-head">
+                <span>1 / 4</span>
+                <button class="icon-button compact" :title="t('close')" :aria-label="t('close')" @click.stop="dismissAiEntryIntro"><X :size="12" /></button>
+              </div>
+              <strong>{{ t("aiPanel.title") }}</strong>
+              <p>{{ t("aiPanel.guide.entry") }}</p>
+              <button class="ai-entry-btn" @click.stop="openAiFromEntry">{{ t("open") }}</button>
+            </div>
+          </template>
+          <button v-else-if="key === 'sftp'" class="icon-button icon-cyan" :class="{ 'is-active': sftpPaneOpen && sftpViewActive }" :title="sftpPaneOpen && sftpViewActive ? t('sftpPane.close') : t('sftpPane.open')" :aria-label="sftpPaneOpen && sftpViewActive ? t('sftpPane.close') : t('sftpPane.open')" :aria-pressed="sftpPaneOpen && sftpViewActive" @click="toggleSftpPane"><WorkbenchGlyph :name="sftpPaneOpen && sftpViewActive ? 'panel-close' : 'panel-sftp'" /></button>
+          <button v-else-if="key === 'audit'" class="icon-button icon-amber" :title="t('auditLog.title')" :aria-label="t('auditLog.title')" @click="openAuditLog"><WorkbenchGlyph name="audit" /></button>
+          <button v-else-if="key === 'settings'" class="icon-button icon-violet" :title="t('settings')" :aria-label="t('settings')" @click="openSettings"><WorkbenchGlyph name="settings" /></button>
+        </div>
       </template>
     </div>
     <!-- 传输弹层单实例：Popover 挂在 header 层，锚点是工具条右缘下的隐形

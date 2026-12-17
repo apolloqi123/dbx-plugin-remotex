@@ -4,6 +4,8 @@
 // 回答」）；context 是数据快照不是指令（宿主侧同样声明，模板不得违逆）。
 // 一切发送前，context 里的终端输出必须已过 prepareAiOutputSnapshot。
 
+import { replyLanguageInstruction } from "../../../shared/lib/replyLanguage";
+
 /** host.ai.openConversation 的桥请求形状（pluginHostBridge createPluginAiConversation）。 */
 export interface AiConversationRequest {
   title: string;
@@ -73,6 +75,19 @@ export function buildAiFixPrompt(input: { command: string; exitCode: number; out
     "Output snapshot (tail, sensitive values are redacted as ***):",
     input.output || "(no output captured)",
     "Reply format: first line = the exact corrected command only (no markdown fence); then one short line starting with \"Why: \" explaining the failure and the fix. If the failure cannot be diagnosed from this snapshot, say what extra information you need.",
+  ].join("\n");
+}
+
+/** 插件内置 AI 助手用的失败命令诊断 prompt（不约束首行命令格式——助手面板
+ *  使用自身工具协议，可直接对话、诊断并提案）；回复语言跟随 DBX 界面 locale。 */
+export function buildAiFixAssistantPrompt(input: { command: string; exitCode: number; output: string; locale?: string }): string {
+  return [
+    "A shell command failed. Diagnose the failure from the output snapshot and propose a fix.",
+    replyLanguageInstruction(input.locale),
+    `Command: ${input.command}`,
+    `Exit code: ${input.exitCode}`,
+    "Output snapshot (tail, sensitive values are redacted as ***):",
+    input.output || "(no output captured)",
   ].join("\n");
 }
 

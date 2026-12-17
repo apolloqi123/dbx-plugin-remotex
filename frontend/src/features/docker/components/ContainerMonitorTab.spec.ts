@@ -18,6 +18,7 @@ function container(patch: Partial<DockerContainer> = {}): DockerContainer {
     status: "Up 3 days",
     ports: "0.0.0.0:8080->80/tcp",
     createdAt: "2026-09-25 08:15:04 +0000 UTC",
+    command: "",
     ...patch,
   };
 }

@@ -10,15 +10,10 @@ impl Plugin {
         emitter: &PluginEmitter,
     ) -> Result<Value, String> {
         match method {
-            // Docker 管理面板（IMPL_PLAN Task P2-4）。列表/日志是只读采集
-            // 脚本（探针区分「未装容器 CLI」与「daemon socket 拒绝」）；动作
-            // 走白名单动词 + 容器 id 严格校验 + 只读连接直接拒绝 + 执行前
-            // 审计，plain 失败且命中 daemon 权限签名时才回落 Quick Sudo
-            // 管线（密码只走 stdin，绝不拼进命令行）。
-            // `target: "local"` 切换到 sidecar 所在本机 daemon（Docker
-            // Desktop/OrbStack/无 SSH 会话场景）：无需 sessionId，动作仍过
-            // 审计与同一套白名单/id 门。可选 cli/socket/host 参数切换引擎
-            // 与 daemon 端点（Podman / 自定义 socket / tcp host）。
+            // Docker 管理面板：列表/日志是只读采集脚本（探针区分「未装 CLI」
+            // 与「daemon socket 拒绝」）；动作走白名单动词 + 容器 id 校验 +
+            // 只读拒绝 + 执行前审计，仅权限签名失败时回落 Quick Sudo（密码走
+            // stdin）。`target:"local"` 走 sidecar 本机 daemon；可选 cli/socket/host。
             "docker/list" => {
                 let engine = crate::features::docker::parse_engine(&params)?;
                 if crate::features::docker::parse_target(&params)?
@@ -94,6 +89,78 @@ impl Plugin {
                     let sudo_payload = crate::features::docker::list_payload(sudo_output);
                     if sudo_payload["available"] == true {
                         return Ok(sudo_payload);
+                    }
+                }
+                Ok(payload)
+            }
+
+            // 资源页签（镜像/卷/网络）独立采集：不阻塞容器列表轮询，按需触发。
+            "docker/resources" => {
+                let engine = crate::features::docker::parse_engine(&params)?;
+                if crate::features::docker::parse_target(&params)?
+                    == crate::features::docker::DockerTarget::Local
+                {
+                    return self
+                        .runtime
+                        .block_on(crate::features::docker::collect_resources_local(&engine));
+                }
+                let session_id = required_string(&params, "sessionId")?;
+                let timeout = crate::features::docker::RESOURCE_EXEC_TIMEOUT.as_secs();
+                let response = self.runtime.block_on(self.ssh.exec(
+                    session_id,
+                    None,
+                    &crate::features::docker::resources_script(&engine),
+                    false,
+                    Some(timeout),
+                ))?;
+                let mut output = response
+                    .get("output")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                if crate::features::docker::needs_windows_fallback(&output) {
+                    if let Ok(win_response) = self.runtime.block_on(self.ssh.exec(
+                        session_id,
+                        None,
+                        &crate::features::docker::win_resources_script(&engine),
+                        false,
+                        Some(timeout),
+                    )) {
+                        let win_output = win_response
+                            .get("output")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        if !crate::features::docker::needs_windows_fallback(win_output) {
+                            output = win_output.to_string();
+                        }
+                    }
+                }
+                let payload = crate::features::docker::resources_payload(&output);
+                if crate::features::docker::resources_payload_empty(&payload)
+                    && output.to_ascii_lowercase().contains("permission denied")
+                {
+                    let body = crate::features::docker::resources_body(&engine);
+                    if let Ok(sudo_body) = self
+                        .runtime
+                        .block_on(self.ssh.ensure_sudo_allowed(session_id, &body))
+                    {
+                        if let Ok(sudo_response) = self.runtime.block_on(self.ssh.exec(
+                            session_id,
+                            None,
+                            &sudo_body,
+                            true,
+                            Some(timeout),
+                        )) {
+                            let sudo_output = sudo_response
+                                .get("output")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            let sudo_payload =
+                                crate::features::docker::resources_payload(sudo_output);
+                            if !crate::features::docker::resources_payload_empty(&sudo_payload) {
+                                return Ok(sudo_payload);
+                            }
+                        }
                     }
                 }
                 Ok(payload)

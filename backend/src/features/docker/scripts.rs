@@ -28,6 +28,31 @@ pub fn list_body(engine: &EngineConfig) -> String {
     )
 }
 
+/// Raw POSIX body for the separate images/volumes/networks collector
+/// (`docker/resources`). Plain sequential commands like [`list_body`] — no
+/// background watchdog (some minimal remote shells kept the subshell open
+/// until the exec timeout). Stderr is merged so the RPC layer can detect
+/// daemon-permission failures for the Quick Sudo retry.
+pub fn resources_body(engine: &EngineConfig) -> String {
+    format!(
+        "{PATH_PREFIX}{export}\
+         echo DBXDOCKER_PROBE\n\
+         echo {IMAGES_MARKER}\n\
+         {cli} images -a --format '{IMAGES_FORMAT}' 2>&1\n\
+         echo {VOLUMES_MARKER}\n\
+         {cli} volume ls --format '{VOLUMES_FORMAT}' 2>&1\n\
+         echo {NETWORKS_MARKER}\n\
+         {cli} network ls --format '{NETWORKS_FORMAT}' 2>&1\n",
+        export = engine.env_prefix(),
+        cli = engine.cli,
+    )
+}
+
+/// Heredoc wrapper for [`resources_body`].
+pub fn resources_script(engine: &EngineConfig) -> String {
+    format!("sh -s <<'DBXDOCKER'\n{}DBXDOCKER\n", resources_body(engine))
+}
+
 /// Container list collector. The probe section distinguishes "CLI not
 /// installed" (available: false) from "daemon socket denied" (available:
 /// false plus needsSudo: true, the docker-group hint) so the panel can
@@ -55,7 +80,24 @@ pub fn win_list_script(engine: &EngineConfig) -> String {
          where /q {cli} 2>nul && echo docker-found || echo docker-missing\r\n\
          {cli} info >nul 2>&1 && echo daemon-ok || echo daemon-denied\r\n\
          echo DBXDOCKER_PS\r\n\
-         {cli} ps -a --no-trunc --format \"{PS_FORMAT}\" 2>nul\r\n",
+         {cli} ps -a --no-trunc --format \"{PS_FORMAT}\" 2>nul || \
+         (echo {PS_LEGACY_MARKER} & {cli} ps -a --no-trunc --format \"{PS_FORMAT_LEGACY}\" 2>nul)\r\n",
+        env = engine.cmd_env_lines(),
+        cli = engine.cli,
+    )
+}
+
+/// Windows cmd resource collector, run as its own best-effort exec so a slow
+/// or unsupported resource query can never discard the container list.
+pub fn win_resources_script(engine: &EngineConfig) -> String {
+    format!(
+        "echo DBXDOCKER_PROBE\r\n{env}\
+         echo {IMAGES_MARKER}\r\n\
+         {cli} images -a --format \"{IMAGES_FORMAT}\" 2>nul\r\n\
+         echo {VOLUMES_MARKER}\r\n\
+         {cli} volume ls --format \"{VOLUMES_FORMAT}\" 2>nul\r\n\
+         echo {NETWORKS_MARKER}\r\n\
+         {cli} network ls --format \"{NETWORKS_FORMAT}\" 2>nul\r\n",
         env = engine.cmd_env_lines(),
         cli = engine.cli,
     )

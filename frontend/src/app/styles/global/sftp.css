@@ -22,6 +22,11 @@
 .sftp-tree-caret svg { width: 11px; height: 11px; }
 .sftp-tree-caret:hover { background: color-mix(in srgb, var(--muted-foreground) 20%, transparent); color: var(--foreground); }
 .sftp-tree-name { overflow: hidden; text-overflow: ellipsis; }
+/* 鼠标位于任一行的日期/权限码区域时，所有行同步浮出完整元信息（含窄面板
+   默认收起的列），而不是只显示当前行；:has 命中任意 meta 的悬停即可。 */
+.sftp-tree-pane .sftp-tree-list:has(.sftp-tree-meta:hover, .sftp-tree-info:hover) .sftp-tree-row .sftp-tree-meta { z-index: 2; opacity: 1; }
+.sftp-tree-pane .sftp-tree-list:has(.sftp-tree-meta:hover, .sftp-tree-info:hover) .sftp-tree-row .sftp-tree-perms,
+.sftp-tree-pane .sftp-tree-list:has(.sftp-tree-meta:hover, .sftp-tree-info:hover) .sftp-tree-row .sftp-tree-modified { display: inline; }
 .sftp-tree-spinner { width: 9px; height: 9px; border: 1.5px solid var(--muted-foreground); border-top-color: transparent; border-radius: 50%; animation: spin 0.7s linear infinite; }
 
 /* 窄面板（SFTP 置左 + 小窗口）下工具栏折行到第二行，按钮不再溢出压到终端；

@@ -15,6 +15,38 @@ pub struct ContainerRow {
     pub status: String,
     pub ports: String,
     pub created_at: String,
+    pub command: String,
+}
+
+/// One row of `docker images -a --format`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageRow {
+    pub id: String,
+    pub repository: String,
+    pub tag: String,
+    pub size: String,
+    pub created_at: String,
+}
+
+/// One row of `docker volume ls --format`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumeRow {
+    pub name: String,
+    pub driver: String,
+    pub mountpoint: String,
+    pub scope: String,
+}
+
+/// One row of `docker network ls --format`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkRow {
+    pub id: String,
+    pub name: String,
+    pub driver: String,
+    pub scope: String,
 }
 
 /// Extracts the text between two exact marker lines (end marker optional —
@@ -61,6 +93,27 @@ pub fn parse_probe(output: &str) -> Probe {
     probe
 }
 
+/// Decodes the JSON-escaped Command column emitted by `{{json .Command}}`.
+/// Unquoted input (legacy fixtures / CLIs without the column) passes through.
+fn decode_command(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('"') && trimmed.ends_with('"') {
+        if let Ok(value) = serde_json::from_str::<String>(trimmed) {
+            return value;
+        }
+    }
+    trimmed.to_string()
+}
+
+/// True when output contains at least one well-formed `docker ps` row. Used
+/// instead of a bare emptiness check so stderr appended by the local runner
+/// cannot suppress the legacy-format retry.
+pub fn has_ps_rows(section: &str) -> bool {
+    section
+        .lines()
+        .any(|line| line.split('\t').count() >= 7 && !line.starts_with('\t'))
+}
+
 /// Parses the tab-separated `docker ps` section. Malformed rows (wrong
 /// column count, empty ids) are skipped line by line — one bad row must
 /// never hide the rest of the list.
@@ -79,6 +132,10 @@ pub fn parse_ps_section(section: &str) -> Vec<ContainerRow> {
             status: fields[4].trim().to_string(),
             ports: fields[5].trim().to_string(),
             created_at: fields[6].trim().to_string(),
+            command: fields
+                .get(7)
+                .map(|value| decode_command(value))
+                .unwrap_or_default(),
         });
     }
     rows
@@ -134,9 +191,121 @@ pub fn parse_ps_section_legacy(section: &str) -> Vec<ContainerRow> {
             status,
             ports: fields[4].trim().to_string(),
             created_at: fields[5].trim().to_string(),
+            command: fields
+                .get(6)
+                .map(|value| value.trim().to_string())
+                .unwrap_or_default(),
         });
     }
     rows
+}
+
+fn field_or_empty(fields: &[&str], index: usize) -> String {
+    fields
+        .get(index)
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Parses tab-separated `images` rows (`ID / Repository / Tag / Size / CreatedAt`).
+/// Only ID/repository/tag are required; trailing fields default to empty.
+pub fn parse_images_section(section: &str) -> Vec<ImageRow> {
+    let mut rows = Vec::new();
+    for line in section.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() < 3 || fields[0].trim().is_empty() {
+            continue;
+        }
+        rows.push(ImageRow {
+            id: field_or_empty(&fields, 0),
+            repository: field_or_empty(&fields, 1),
+            tag: field_or_empty(&fields, 2),
+            size: field_or_empty(&fields, 3),
+            created_at: field_or_empty(&fields, 4),
+        });
+    }
+    rows
+}
+
+/// Parses tab-separated `volume ls` rows (`Name / Driver / Mountpoint / Scope`).
+/// Name/driver are required; mountpoint/scope default to empty.
+pub fn parse_volumes_section(section: &str) -> Vec<VolumeRow> {
+    let mut rows = Vec::new();
+    for line in section.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() < 2 || fields[0].trim().is_empty() {
+            continue;
+        }
+        rows.push(VolumeRow {
+            name: field_or_empty(&fields, 0),
+            driver: field_or_empty(&fields, 1),
+            mountpoint: field_or_empty(&fields, 2),
+            scope: field_or_empty(&fields, 3),
+        });
+    }
+    rows
+}
+
+/// Parses tab-separated `network ls` rows (`ID / Name / Driver / Scope`).
+/// ID/name are required; driver/scope default to empty.
+pub fn parse_networks_section(section: &str) -> Vec<NetworkRow> {
+    let mut rows = Vec::new();
+    for line in section.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() < 2 || fields[0].trim().is_empty() {
+            continue;
+        }
+        rows.push(NetworkRow {
+            id: field_or_empty(&fields, 0),
+            name: field_or_empty(&fields, 1),
+            driver: field_or_empty(&fields, 2),
+            scope: field_or_empty(&fields, 3),
+        });
+    }
+    rows
+}
+
+/// Test-only marker assembly helper for the combined parser fixtures.
+#[cfg(test)]
+pub fn list_output_with_resources(
+    ps_section: &str,
+    images: &str,
+    volumes: &str,
+    networks: &str,
+) -> String {
+    format!(
+        "DBXDOCKER_PROBE\ndocker-found\ndaemon-ok\nDBXDOCKER_PS\n{ps_section}\n\
+         {IMAGES_MARKER}\n{images}\n\
+         {VOLUMES_MARKER}\n{volumes}\n\
+         {NETWORKS_MARKER}\n{networks}"
+    )
+}
+
+/// Parses a standalone `docker/resources` collector output into
+/// `{images, volumes, networks}`.
+pub fn resources_payload(output: &str) -> Value {
+    let images = parse_images_section(marker_section(output, IMAGES_MARKER, Some(VOLUMES_MARKER)));
+    let volumes = parse_volumes_section(marker_section(
+        output,
+        VOLUMES_MARKER,
+        Some(NETWORKS_MARKER),
+    ));
+    let networks = parse_networks_section(marker_section(output, NETWORKS_MARKER, None));
+    json!({
+        "images": images,
+        "volumes": volumes,
+        "networks": networks,
+    })
+}
+
+/// True when all three resource lists in a payload are empty.
+pub fn resources_payload_empty(payload: &Value) -> bool {
+    ["images", "volumes", "networks"].iter().all(|key| {
+        payload[*key]
+            .as_array()
+            .map(|rows| rows.is_empty())
+            .unwrap_or(true)
+    })
 }
 
 /// Assembles the `docker/list` payload from raw script output:
@@ -149,7 +318,7 @@ pub fn list_payload(output: &str) -> Value {
     let probe = parse_probe(output);
     let available = probe.docker_found && probe.daemon_ok;
     let needs_sudo = probe.docker_found && !probe.daemon_ok;
-    let section = marker_section(output, "DBXDOCKER_PS", None);
+    let section = marker_section(output, "DBXDOCKER_PS", Some(IMAGES_MARKER));
     let (modern, legacy) = match section.find(PS_LEGACY_MARKER) {
         Some(index) => (
             &section[..index],
@@ -161,10 +330,20 @@ pub fn list_payload(output: &str) -> Value {
     if let Some(legacy_section) = legacy {
         containers.extend(parse_ps_section_legacy(legacy_section));
     }
+    let images = parse_images_section(marker_section(output, IMAGES_MARKER, Some(VOLUMES_MARKER)));
+    let volumes = parse_volumes_section(marker_section(
+        output,
+        VOLUMES_MARKER,
+        Some(NETWORKS_MARKER),
+    ));
+    let networks = parse_networks_section(marker_section(output, NETWORKS_MARKER, None));
     json!({
         "available": available,
         "needsSudo": needs_sudo,
         "containers": containers,
+        "images": images,
+        "volumes": volumes,
+        "networks": networks,
     })
 }
 

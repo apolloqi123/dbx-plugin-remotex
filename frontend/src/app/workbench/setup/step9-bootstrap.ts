@@ -35,7 +35,7 @@ export function installWorkbenchBootstrap(deps: Deps) {
   localUiMode, locale, mappedEditorIdFor, measureLatency, metrics, metricsDistroBadge,
   metricsLoading, metricsView, onDocumentClickCapture, onDocumentClickCloseMenus, onDocumentKeydown, onDocumentMouseDownCapture,
   onResumeFilePicked, onTooltipFocusIn, onTooltipFocusOut, onTooltipOut, onTooltipOver,
-  openAuditLog, openCommandSessionTab, openConnectionSurface, openCopiedSessionTab, openLocalShellSurface,
+  openAuditLog, openCommandSessionTab, openConnectionSurface, openCopiedSessionTab, openLocalShellSurface, openRightPanel,
   openRemoteFileTransfer, remoteFileTransfer, remoteFileTransferOpen, pasteVncWithFileClipboard, probeVncRemoteClipboard,
   openLocalShellSurfaceMenu, openLocalTerminalTab, openNewSessionTab, openSession, openSessionShellPick, openSessionShellPrefs,
   openSettings, openTransferTarget, paneDirection, paneOrder, panelSurface, pasteBusy,
@@ -57,8 +57,8 @@ export function installWorkbenchBootstrap(deps: Deps) {
   showTransferHistoryMenu, sort, splitRatio, startLocalTerminal, stopAgentPromptTimer, stopCommandMarkerTick,
   sudoMode, suggestionOpen, t, telnetLastSequence, telnetPendingFrames, telnetSession,
   telnetState, terminal, terminalError, terminalHost, terminalHotkeys, terminalState,
-  terminalTransferBusy, toggleAgentModeMenu, toggleBatchBar, toggleConnectionInfo, toggleDockerPane, toggleForwardsMenu,
-  toggleLocalTerminal, toggleMetricsPanel, togglePaneOrder, togglePanelPaletteMenu, togglePanelToolbar,
+  terminalTransferBusy, terminalCwd, toggleAgentModeMenu, toggleBatchBar, toggleConnectionInfo, toggleDockerPane, toggleForwardsMenu,
+  toggleAiPanel, toggleLocalTerminal, toggleMetricsPanel, togglePaneOrder, togglePanelPaletteMenu, togglePanelToolbar,
   toggleQuickMenu, toggleRdpPasteMenu, toggleRdpFileHintMenu, toggleRdpResolutionMenu, toggleRecording, toggleRecordings,
   toggleSessionMenu, toggleSftpPane, toggleTransferPanel, toggleTransferPause,
   trackStableFocus, uploadAckWaiters, visibleColumns, workbenchId, writeWorkbenchState,
@@ -193,6 +193,7 @@ export function installWorkbenchBootstrap(deps: Deps) {
     toggleForwardsMenu,
     applyAgentMode,
     toggleMetricsPanel,
+    toggleAiPanel,
     toggleRecording,
     toggleRecordings,
     cancelRecordCountdown,
@@ -276,6 +277,42 @@ export function installWorkbenchBootstrap(deps: Deps) {
     sftpViewActive: sftpViewActive.value,
   }));
 
+  // AI 助手面板的执行目标：本地 shell 会话优先，否则当前 SSH 会话。只读位
+  // 用于面板文案（「只读连接」提示），真正判定在 sidecar 每次 exec 时重做。
+  const sidePanelAi = computed(() => {
+    const incomingPrompt = deps.ctx.sftp.aiIncomingPrompt.value;
+    const consumeIncomingPrompt = deps.ctx.sftp.consumeAiIncomingPrompt;
+    const localId = localUiMode.value ? localSession.value?.sessionId ?? "" : "";
+    if (localId) {
+      return {
+        sessionId: localId,
+        target: "local" as const,
+        readOnly: false,
+        connectionId: "",
+        cwd: terminalCwd.value || "",
+        incomingPrompt,
+        consumeIncomingPrompt,
+      };
+    }
+    return {
+      sessionId: session.value?.sessionId ?? "",
+      target: "ssh" as const,
+      readOnly: !canWrite.value,
+      connectionId: connectionId.value ?? "",
+      cwd: terminalCwd.value || "",
+      incomingPrompt,
+      consumeIncomingPrompt,
+    };
+  });
+
+  /** 终端失败命令 AI 排查：把诊断 prompt 绑定当前执行目标后入队，并打开
+   *  插件 AI 助手面板；目标切换/面板关闭时排队请求会失效清理。 */
+  function openAssistantWithPrompt(prompt: string) {
+    const target = sidePanelAi.value;
+    deps.ctx.sftp.queueAiIncomingPrompt(prompt, `${target.target}:${target.sessionId}`);
+    openRightPanel("ai");
+  }
+
   const sidePanelMetrics = computed(() => ({
     view: metricsView.value,
     distroBadge: metricsDistroBadge.value,
@@ -328,7 +365,8 @@ export function installWorkbenchBootstrap(deps: Deps) {
   return {
     hostDrag, mount, unmount, dismissPromptHints, promptHintsEnabled, promptHintsLineEmpty, promptHintsAnchor, markTerminalOutputActive,
     promptHintsHistoryKey, promptHintsCompletionsKey, promptHintsVisible, setPromptHintsEnabled, dismissPromptHintsNow, interactivePromptGatePending, resetPromptHintsQuiet, disposePromptHints,
-    toolbarActions, sidePanelShell, sidePanelMetrics, sidePanelSftp,
+    toolbarActions, sidePanelShell, sidePanelAi, sidePanelMetrics, sidePanelSftp,
+    openAssistantWithPrompt,
     remoteFileTransfer, remoteFileTransferOpen, openRemoteFileTransfer, pasteVncWithFileClipboard, probeVncRemoteClipboard,
   };
 }

@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import { RefreshCw, X } from "@lucide/vue";
 import SftpWorkspacePanel from "./SftpWorkspacePanel.vue";
+import AiAssistantPanel from "../../features/aiAssistant/components/AiAssistantPanel.vue";
+import type { AiIncomingPrompt, AiPanelTarget } from "../../features/aiAssistant/lib/types";
 import ServerMetricsPanel, {
   type MetricsProcessRow,
   type MetricsProcessSortKey,
@@ -49,12 +51,18 @@ type SidePanelShell = {
   open: boolean;
   isRdpConnection: boolean;
   isVncConnection: boolean;
-  rightPanelView: "sftp" | "metrics";
+  rightPanelView: "sftp" | "metrics" | "ai";
   localUiMode: boolean;
   /** 终端拖入的高亮态（面板根 drag-active）。 */
   dragActive: boolean;
   /** SFTP 视图可见：面板根才接收粘贴/拖放（指标不应抢终端的落点）。 */
   sftpViewActive: boolean;
+};
+
+/** AI 助手执行目标（当前工作台会话）+ 待发送请求（终端失败命令修复）。 */
+type SidePanelAi = AiPanelTarget & {
+  incomingPrompt?: AiIncomingPrompt | null;
+  consumeIncomingPrompt?: (id: number) => void;
 };
 
 type SidePanelMetrics = {
@@ -68,13 +76,44 @@ type SftpFileMenu = { entry: SftpSanitizedEntry; selection: string[] };
 
 // 响应式 props 解构（Vue 3.5）：模板里沿用迁移前的绑定名（t/sftp/metrics…），
 // 同时保持 prop 更新时的实时求值（编译器改写为 __props.xxx 访问）。
-const { t, locale, shell, sftp, metrics } = defineProps<{
+const { t, locale, shell, sftp, metrics, ai } = defineProps<{
   t: (key: string, values?: Record<string, string | number>) => string;
   locale: string;
   shell: SidePanelShell;
   sftp: SftpReadonlyProps;
   metrics: SidePanelMetrics;
+  ai: SidePanelAi;
 }>();
+
+/** AI 面板首次打开才挂载（避免每个工作台实例都触发模型/Agent 探测），
+ *  之后用 v-show 保留状态（切到 SFTP/指标再切回不丢当前对话）。 */
+const aiPanelMounted = ref(false);
+watch(
+  () => shell.rightPanelView,
+  (view) => {
+    if (view === "ai") aiPanelMounted.value = true;
+  },
+  { immediate: true },
+);
+
+function consumeIncomingPrompt() {
+  const pending = ai.incomingPrompt;
+  if (pending) ai.consumeIncomingPrompt?.(pending.id);
+}
+
+function closeAiPanel() {
+  consumeIncomingPrompt();
+  emit("close-panel");
+}
+
+// 面板从可见切走或关闭时清理尚未发送的失败命令请求，避免之后在其它会话重放。
+watch(
+  () => shell.open && shell.rightPanelView === "ai",
+  (active) => {
+    if (!active) consumeIncomingPrompt();
+  },
+  { immediate: true },
+);
 
 const emit = defineEmits<{
   (e: "focus-pane", event: PointerEvent): void;
@@ -148,6 +187,27 @@ const renamingPath = defineModel<string>("renamingPath", { required: true });
 const sftpDragDropTarget = defineModel<string>("sftpDragDropTarget", { required: true });
 const otpPanelOpen = defineModel<boolean>("otpPanelOpen", { required: true });
 
+/** 拖入事件只在 SFTP 视图接管：其余视图（指标/AI）不吞掉拖放默认行为。 */
+function onDragEnter(event: DragEvent) {
+  if (!shell.sftpViewActive) return;
+  event.preventDefault();
+  emit("sftp-drag-enter", event);
+}
+
+function onDragOver(event: DragEvent) {
+  if (shell.sftpViewActive) event.preventDefault();
+}
+
+function onDragLeave(event: DragEvent) {
+  if (shell.sftpViewActive) emit("sftp-drag-leave", event);
+}
+
+function onDrop(event: DragEvent) {
+  if (!shell.sftpViewActive) return;
+  event.preventDefault();
+  emit("sftp-drop", event);
+}
+
 /** 面板根包装元素：App 的 focusSftpPaneOnPointerDown 经 defineExpose 回填使用。 */
 const sftpPane = ref<HTMLElement>();
 
@@ -155,19 +215,32 @@ defineExpose({ sftpPane });
 </script>
 
 <template>
+  <!-- AI 助手在本地 shell 模式也渲染（执行目标 = 本机会话）；SFTP 仍然只属于
+       SSH 工作台。 -->
   <section
-    v-if="shell.open && !shell.isRdpConnection && !shell.isVncConnection && !shell.localUiMode"
+    v-if="shell.open && !shell.isRdpConnection && !shell.isVncConnection && (shell.rightPanelView === 'ai' || !shell.localUiMode)"
     ref="sftpPane"
     class="sftp-pane right-panel"
     tabindex="-1"
     :class="{ 'drag-active': shell.dragActive && shell.sftpViewActive }"
     @pointerdown="emit('focus-pane', $event)"
     @paste.capture="shell.sftpViewActive && emit('sftp-paste', $event)"
-    @dragenter.prevent="shell.sftpViewActive && emit('sftp-drag-enter', $event)"
-    @dragover.prevent
-    @dragleave="shell.sftpViewActive && emit('sftp-drag-leave', $event)"
-    @drop.prevent="shell.sftpViewActive && emit('sftp-drop', $event)"
+    @dragenter="onDragEnter"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
   >
+    <AiAssistantPanel
+      v-if="aiPanelMounted"
+      v-show="shell.rightPanelView === 'ai'"
+      :t="t"
+      :locale="locale"
+      :target="ai"
+      :active="shell.rightPanelView === 'ai'"
+      :incoming-prompt="ai.incomingPrompt"
+      @incoming-prompt-consumed="(id) => ai.consumeIncomingPrompt?.(id)"
+      @close="closeAiPanel"
+    />
     <SftpWorkspacePanel
       v-if="shell.rightPanelView === 'sftp'"
       v-bind="sftp"

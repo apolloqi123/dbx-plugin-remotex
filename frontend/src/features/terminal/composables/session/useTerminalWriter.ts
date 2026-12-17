@@ -45,6 +45,7 @@ export interface PendingTerminalFrame {
 /** OSC 633 命令标记态里输出采集读取的最小面。 */
 export interface CommandMarkerState {
   readonly active: boolean;
+  readonly submitted?: boolean;
 }
 
 /**
@@ -124,7 +125,7 @@ export interface TerminalWriterOptions {
   commandMarker: () => CommandMarkerState;
   applyCommandMarker: (updates: Osc633StreamUpdates) => void;
   captureOutputChunk: (data: Uint8Array, activeOrFinishing: boolean) => void;
-  maybeOfferAiFix: (updates: Osc633StreamUpdates) => void;
+  maybeOfferAiFix: (updates: Osc633StreamUpdates, commandTracked?: boolean) => void;
   markTerminalOutputActive: () => void;
 
   /** 装饰引擎（useTerminalHighlight / ActionLinks / Gutter，后段装配）。 */
@@ -276,13 +277,15 @@ export function useTerminalWriter(options: TerminalWriterOptions) {
     // 由 D 帧判定一并采集——wasActive 覆盖长输出的中间 chunk，D 帧 chunk 覆盖
     // 尾段正文。剥 ANSI 后入缓冲——633 帧噪声不进 AI 快照。
     markTerminalOutputActive();
-    const aiChunkWasActive = commandMarker().active;
+    const aiChunkWasActive = commandMarker().active || commandMarker().submitted === true;
     const aiChunkUpdates = commandMarkerParser.push(data);
+    const commandTracked =
+      aiChunkWasActive || commandMarker().active || commandMarker().submitted === true || aiChunkUpdates.command !== undefined;
     applyCommandMarker(aiChunkUpdates);
     // AI 修复输出采集（Warp AI 对齐批）：解析（E 帧清零缓冲）之后的同 chunk
-    // 正文照采——执行期 chunk 靠 active 判定，快进快出命令靠 D 帧 chunk 判定。
-    captureOutputChunk(data, aiChunkWasActive || commandMarker().active || aiChunkUpdates.lastExitCode != null);
-    maybeOfferAiFix(aiChunkUpdates);
+    // 正文照采——执行期 chunk 靠 active/submitted 判定，快进快出命令靠 D 帧判定。
+    captureOutputChunk(data, commandTracked || commandMarker().active || commandMarker().submitted === true || aiChunkUpdates.lastExitCode != null);
+    maybeOfferAiFix(aiChunkUpdates, commandTracked);
     // 提示符换行修复（t8y2/dbx#10750）：OSC 7 帧前按需补 CRLF。备用屏
     // （vim/top 绝对定位重绘）与 zmodem/trzsz 传输期间只跟踪不插入——二进制
     // 显示流与全屏应用的画面不容忍多余换行。directoryParser/采集链仍吃原始

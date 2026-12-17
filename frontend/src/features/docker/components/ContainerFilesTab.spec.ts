@@ -23,6 +23,7 @@ const container: DockerContainer = {
   status: "Up 3 minutes",
   ports: "0.0.0.0:8080->80/tcp",
   createdAt: "2026-10-26T00:00:00Z",
+  command: "nginx -g 'daemon off;'",
 };
 
 const LIST_RESPONSES: Record<string, unknown> = {

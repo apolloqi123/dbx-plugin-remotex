@@ -167,6 +167,7 @@ export function installWorkbenchSessionIo(deps: Deps) {
     startCommandMarkerTick,
     stopCommandMarkerTick,
     applyCommandMarker,
+    beginSubmittedCommand,
   } = useCommandMarker({
     t,
     commandMarkerParser,
@@ -223,6 +224,7 @@ export function installWorkbenchSessionIo(deps: Deps) {
     showError,
     trackPendingInput,
     sendTerminalBytes,
+    onSubmittedCommand: (command) => beginSubmittedCommand(command),
   });
   // RDP 会话生命周期与证书确认：收口在 composables/useRdpSession（rdpSession/
   // rdpState/rdpSurface 等模板共享态留守 App.vue，经 options 注入）。
@@ -495,7 +497,7 @@ export function installWorkbenchSessionIo(deps: Deps) {
 
   return {
     outputGate, terminalWriteThrottle, terminalSyncOutput, writeTerminalOutput, dispatchTerminalOutput, handleBinary, disposeOutputPipeline, t,
-    commandMarker, commandMarkerElapsed, commandMarkerDetails, resetCommandMarker, startCommandMarkerTick, stopCommandMarkerTick, applyCommandMarker, pasteConfirm,
+    commandMarker, commandMarkerElapsed, commandMarkerDetails, resetCommandMarker, startCommandMarkerTick, stopCommandMarkerTick, applyCommandMarker, beginSubmittedCommand, pasteConfirm,
     copyTextToClipboard, clipboardDeps, copyTerminalSelection, pasteTerminal, interceptTerminalPaste, sendConfirmedPaste, confirmRiskyPaste, resolvePasteConfirm,
     selectAllTerminal, clearTerminal, rdpCertPrompt, rdpCertRemember, rdpCertRemaining, startRdpSession, closeRdpSession, sendRdpInput,
     sendRdpClipboard, pasteRdpClipboard, receiveRdpClipboard, receiveRdpClipboardFiles, receiveRdpClipboardStatus, reconnectRdpSession, resolveRdpCertificate, rdpPasteOpen, rdpPasteText, rdpTypingBusy, rdpTypingSent, rdpTypingTotal, rdpFileHintOpen,

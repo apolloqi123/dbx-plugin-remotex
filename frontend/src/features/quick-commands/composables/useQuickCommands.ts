@@ -37,8 +37,10 @@ export function useQuickCommands(options: {
   /** 程序化写入前消除 ghost 行内建议（issue #196）：写入不经 onData 路由，
    * 残留灰字会在回显 settle 后被重锚到底部光标行且不自动消失。 */
   hideGhostSuggestion: () => void;
+  /** 统一命令提交入口：执行类快速命令也进入 AI 失败排查采集。 */
+  onSubmittedCommand?: (command: string) => void;
 }) {
-  const { t, showNotice, session, commandRunning, terminalTransferBusy, terminal: terminalGet, trackPendingInput, sendTerminalBytes, hideGhostSuggestion } = options;
+  const { t, showNotice, session, commandRunning, terminalTransferBusy, terminal: terminalGet, trackPendingInput, sendTerminalBytes, hideGhostSuggestion, onSubmittedCommand } = options;
 
 // 快速命令：用户自定义片段（≤200 条，issue #201），可选分组（组信息反规范
 // 化在每条命令上，组视图由 lib 派生）。
@@ -102,7 +104,10 @@ function writeQuickCommand(item: QuickCommand, execute: boolean) {
   // interceptTerminalPaste 的 hideGhostSuggestion 同语义。
   hideGhostSuggestion();
   const payload = execute ? `${text}\r` : text;
-  if (execute) trackPendingInput(payload);
+  if (execute) {
+    trackPendingInput(payload);
+    onSubmittedCommand?.(text);
+  }
   sendTerminalBytes(new TextEncoder().encode(payload));
   terminalGet()?.focus();
 }
@@ -120,6 +125,7 @@ function sendSudoRefresh() {
   // 同 writeQuickCommand：程序化写入前消除 ghost（issue #196）。
   hideGhostSuggestion();
   trackPendingInput("sudo -v\r");
+  onSubmittedCommand?.("sudo -v");
   sendTerminalBytes(new TextEncoder().encode("sudo -v\r"));
   terminalGet()?.focus();
 }

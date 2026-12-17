@@ -44,6 +44,7 @@ function container(overrides: Partial<DockerContainer> = {}): DockerContainer {
     status: "Up 3 minutes",
     ports: "8080->80/tcp",
     createdAt: "2026-10-26T00:00:00Z",
+    command: "",
     ...overrides,
   };
 }

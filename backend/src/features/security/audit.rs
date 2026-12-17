@@ -101,6 +101,9 @@ pub enum ExecMode {
     Embedded,
     /// Injected into the user's workbench terminal.
     Terminal,
+    /// Model-proposed command executed by the AI assistant panel after the
+    /// permission gate (target is the panel's current workbench session).
+    Ai,
 }
 
 /// One audit record. Serde shape is the `ssh/audit/list` entry contract:

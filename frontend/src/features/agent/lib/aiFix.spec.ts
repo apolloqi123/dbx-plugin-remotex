@@ -12,19 +12,15 @@ describe("firstCommandWord", () => {
 });
 
 describe("isExpectedNonZeroExit", () => {
-  it("条件/检索类命令的非零属预期语义", () => {
-    for (const command of ["test -f /x", "[ -d /y ]", "grep -q pattern file", "rg missing .", "diff a b", "which nope", "sudo -n true"]) {
-      // sudo -n true 的首词是 true——不在豁免表，预期 false
-      if (command === "sudo -n true") continue;
-      expect(isExpectedNonZeroExit(command), command).toBe(true);
-    }
+  it("仅 kill -0 探活语义看作预期非零", () => {
     expect(isExpectedNonZeroExit("kill -0 123")).toBe(true);
+    expect(isExpectedNonZeroExit("sudo kill -0 123")).toBe(false);
   });
 
-  it("普通命令非零不豁免", () => {
-    expect(isExpectedNonZeroExit("curl -sf http://x")).toBe(false);
-    expect(isExpectedNonZeroExit("systemctl restart nginx")).toBe(false);
-    expect(isExpectedNonZeroExit("make")).toBe(false);
+  it("检索与普通命令失败都需要 AI 排查", () => {
+    for (const command of ["grep -rn 8032 /etc/nginx", "rg missing .", "test -f /x", "diff a b", "curl -sf http://x", "systemctl restart nginx", "make"]) {
+      expect(isExpectedNonZeroExit(command), command).toBe(false);
+    }
     expect(isExpectedNonZeroExit("")).toBe(false);
   });
 });
@@ -32,13 +28,14 @@ describe("isExpectedNonZeroExit", () => {
 describe("shouldOfferAiFix", () => {
   const gates = { bridgeAvailable: true, fixEnabled: true, alternateActive: false };
 
-  it("门任一关闭 / 零退出 / 豁免命令都不出条", () => {
+  it("门任一关闭 / 零退出 / 探活命令不出条", () => {
     expect(shouldOfferAiFix(gates, 2, "curl -sf http://x")).toBe(true);
+    expect(shouldOfferAiFix(gates, 2, "grep -rn 8032 /etc/nginx")).toBe(true);
     expect(shouldOfferAiFix({ ...gates, bridgeAvailable: false }, 2, "curl")).toBe(false);
     expect(shouldOfferAiFix({ ...gates, fixEnabled: false }, 2, "curl")).toBe(false);
     expect(shouldOfferAiFix({ ...gates, alternateActive: true }, 2, "curl")).toBe(false);
     expect(shouldOfferAiFix(gates, 0, "curl")).toBe(false);
     expect(shouldOfferAiFix(gates, null, "curl")).toBe(false);
-    expect(shouldOfferAiFix(gates, 1, "grep -q x f")).toBe(false);
+    expect(shouldOfferAiFix(gates, 1, "kill -0 123")).toBe(false);
   });
 });

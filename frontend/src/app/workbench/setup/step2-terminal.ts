@@ -61,6 +61,7 @@ export function installWorkbenchTerminal(deps: Deps) {
     terminal: () => terminal.value,
     commandMarkerActive: () => late.commandMarker.active,
     pushTerminalCommandHistory: (command) => pushTerminalCommandHistory(command),
+    onSubmittedCommand: (command) => late.beginSubmittedCommand(command),
     showError,
     isLocalMode: () => late.isLocalMode.value,
     isTelnetMode: () => late.isTelnetMode.value,
@@ -469,6 +470,7 @@ export function installWorkbenchTerminal(deps: Deps) {
     // 惰性求值：hideGhostSuggestion 由下方 useGhostSuggest 解构（issue #196，
     // 快捷指令程序化写入前消除行内 ghost，防残影重锚到底部光标行）。
     hideGhostSuggestion: () => late.hideGhostSuggestion(),
+    onSubmittedCommand: (command) => late.beginSubmittedCommand(command),
   });
   // 快速命令弹层视图态（搜索/展开/分组折叠）：收口在 composables/useQuickCommandPanel。
   const {

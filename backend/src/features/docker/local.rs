@@ -68,12 +68,8 @@ pub(crate) fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-/// Resolves the local container CLI: an explicit `cli` that looks like a
-/// path (`/usr/local/bin/podman`, `C:\...\docker.exe`) is probed directly;
-/// a bare name resolves through PATH first, then [`cli_search_dirs`].
-/// Returns the executable path so every local invocation is direct process
-/// exec — no shell, nothing to quote, works on Windows too (where the
-/// heredoc collector style has no `sh` to run under).
+/// Resolves the local container CLI: path-like `cli` probes directly, a bare
+/// name searches PATH then [`cli_search_dirs`] — direct exec on every platform.
 pub fn find_local_cli(cli: &str) -> Option<std::path::PathBuf> {
     let has_dir_part = cli.contains('/') || cli.contains('\\');
     let exe = if cfg!(windows) && !cli.to_ascii_lowercase().ends_with(".exe") {
@@ -106,12 +102,8 @@ pub fn find_local_cli(cli: &str) -> Option<std::path::PathBuf> {
 }
 
 /// One local `docker` invocation: direct exec (argv, no shell). Output is
-/// `wait_with_output`'s stdout followed by stderr — NOT interleaved in
-/// order-of-arrival (docker writes diagnostics to stderr and data to stdout,
-/// so appending keeps `logs` 2>&1 semantics at the cost of ordering); bounded
-/// by `timeout`. Exit code -1 covers signal deaths like the remote parse path.
-/// A configured endpoint rides the engine's own env var (`DOCKER_HOST` /
-/// `CONTAINER_HOST`) on the spawned process — never argv, never a shell.
+/// stdout then stderr (bounded by `timeout`); a configured endpoint rides
+/// `DOCKER_HOST`/`CONTAINER_HOST` on the child — never argv, never a shell.
 pub(crate) async fn run_local(
     cli: &Path,
     args: &[&str],
@@ -121,7 +113,7 @@ pub(crate) async fn run_local(
     use std::process::Stdio;
     use tokio::process::Command;
     let mut command = Command::new(cli);
-    command.args(args).stdin(Stdio::null());
+    command.args(args).stdin(Stdio::null()).kill_on_drop(true);
     if let Some(endpoint) = endpoint {
         command
             .env("DOCKER_HOST", endpoint)
@@ -141,17 +133,20 @@ pub(crate) async fn run_local(
     Ok((output.status.code().unwrap_or(-1), text))
 }
 
-/// The unavailable payload shape, shared with the remote probe semantics:
-/// `needsSudo` marks CLI-found-but-daemon-denied (the docker-group hint),
-/// plain unavailable covers both "CLI missing" and "daemon not running"
-/// with the generic empty state.
+/// The unavailable payload shape: `needsSudo` = CLI found but daemon denied,
+/// plain unavailable = CLI missing or daemon not running.
 pub(crate) fn unavailable_payload(needs_sudo: bool) -> Value {
-    json!({ "available": false, "needsSudo": needs_sudo, "containers": [] })
+    json!({
+        "available": false,
+        "needsSudo": needs_sudo,
+        "containers": [],
+        "images": [],
+        "volumes": [],
+        "networks": [],
+    })
 }
 
-/// `docker/list` for `target: "local"`. Same payload contract as the
-/// remote path — `available` / `needsSudo` / `containers` — assembled into
-/// the same marker text so [`list_payload`] stays the single parser.
+/// `docker/list` for `target: "local"`: same marker text and parser as remote.
 pub async fn collect_list_local(engine: &EngineConfig) -> Result<Value, String> {
     let Some(cli) = find_local_cli(&engine.cli) else {
         return Ok(unavailable_payload(false));
@@ -176,9 +171,8 @@ pub async fn collect_list_local(engine: &EngineConfig) -> Result<Value, String> 
         engine.endpoint.as_deref(),
     )
     .await?;
-    // 与远端 heredoc 同一兜底：老 CLI（<1.13）的 .State 模板报错时输出为
-    // 空，改跑 legacy 占位符集并打标记（issue #168）。
-    let section = if ps_output.trim().is_empty() {
+    // 探测失败/老 CLI 模板报错（stderr 混在输出里）时改跑 legacy 占位符集（#168）。
+    let section = if !has_ps_rows(&ps_output) {
         let (_, legacy_output) = run_local(
             &cli,
             &["ps", "-a", "--no-trunc", "--format", PS_FORMAT_LEGACY],
@@ -195,9 +189,7 @@ pub async fn collect_list_local(engine: &EngineConfig) -> Result<Value, String> 
     )))
 }
 
-/// `docker/stats` for `target: "local"`: one direct `stats --no-stream`
-/// call (no shell, endpoint via env), assembled into the same marker text
-/// as the remote collector so [`stats_payload`] stays the only parser.
+/// `docker/stats` for `target: "local"`: direct `stats --no-stream` + shared parser.
 pub async fn collect_stats_local(
     engine: &EngineConfig,
     container_id: &str,

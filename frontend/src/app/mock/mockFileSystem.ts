@@ -27,7 +27,10 @@ const mockTree: MockNode = mockDir("/", [
   mockDir("home", [
     mockDir("demo", [
       mockDir(".config"),
-      mockDir("projects"),
+      mockDir("projects", [
+        mockDir("demo-app", [mockFile("README.md", 1024), mockFile("main.ts", 4096)]),
+        mockFile("notes.md", 512),
+      ]),
       // 大目录夹具(issue #151):2000 个文件锁定虚拟滚动的窗口化行为——
       // 滚动到底可达、行高与 30px 常数一致、spacer 总高与真实内容一致。
       mockDir(

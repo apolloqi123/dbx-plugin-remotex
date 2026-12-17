@@ -35,6 +35,10 @@ import telnet from "./messages/supplemental/telnet";
 import x11 from "./messages/supplemental/x11";
 import startupCommands from "./messages/supplemental/startupCommands";
 import otpPanel from "./messages/supplemental/otpPanel";
+import aiPanel from "./messages/supplemental/aiPanel";
+import aiAgent from "./messages/supplemental/aiAgent";
+import aiHistory from "./messages/supplemental/aiHistory";
+import aiComposer from "./messages/supplemental/aiComposer";
 import dockerPanel from "./messages/supplemental/dockerPanel";
 import dockerMonitor from "./messages/supplemental/dockerMonitor";
 import importWizard from "./messages/supplemental/importWizard";
@@ -107,6 +111,10 @@ telnet,
 x11,
 startupCommands,
 otpPanel,
+aiPanel,
+aiAgent,
+aiHistory,
+aiComposer,
 dockerPanel,
 dockerMonitor,
 importWizard,

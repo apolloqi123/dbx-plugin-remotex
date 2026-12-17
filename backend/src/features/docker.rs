@@ -29,6 +29,7 @@ mod engine;
 pub(crate) mod files;
 mod local;
 mod parse;
+mod resources;
 mod scripts;
 mod shell;
 mod shell_local;
@@ -54,14 +55,20 @@ pub use local::*;
 #[allow(unused_imports)]
 pub use parse::*;
 #[allow(unused_imports)]
+pub use resources::*;
+#[allow(unused_imports)]
 pub use scripts::*;
 pub use shell::*;
 pub use stats_limits::*;
 pub use stream::*;
 pub use stream_batch::*;
 
-/// Wait cap for the container list collector (one `docker ps` round-trip).
+/// Wait cap for the container list collector (probe + ps round-trip).
 pub const LIST_TIMEOUT: Duration = Duration::from_secs(15);
+/// Per-command cap for the auxiliary images/volumes/networks queries.
+pub const RESOURCE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Remote exec cap for the separate `docker/resources` collector.
+pub const RESOURCE_EXEC_TIMEOUT: Duration = Duration::from_secs(15);
 /// Wait cap for `docker logs --tail N`; tailing is bounded by `--tail`.
 pub const LOGS_TIMEOUT: Duration = Duration::from_secs(30);
 /// Wait cap for one `docker stats --no-stream` snapshot (one daemon round-trip
@@ -97,15 +104,15 @@ pub const DEFAULT_CLI: &str = "docker";
 /// `\t` escapes). One test pins LIST_SCRIPT to this constant so the two
 /// collection paths cannot drift apart.
 pub const PS_FORMAT: &str =
-    "{{.ID}}\\t{{.Names}}\\t{{.Image}}\\t{{.State}}\\t{{.Status}}\\t{{.Ports}}\\t{{.CreatedAt}}";
+    "{{.ID}}\\t{{.Names}}\\t{{.Image}}\\t{{.State}}\\t{{.Status}}\\t{{.Ports}}\\t{{.CreatedAt}}\\t{{json .Command}}";
 
 /// Pre-1.13 fallback template: `{{.State}}` entered `docker ps --format`
 /// with Docker 1.13 (API 1.25); older CLIs (CentOS 7 extras ships 1.12)
 /// fail the whole template with a parsing error whose stderr the collector
 /// swallows — the panel then showed an empty list with no hint (issue
-/// #168). The legacy set keeps the same column ORDER minus State; the
-/// parser derives state from the Status text. It runs only as a second
-/// in-script attempt when the modern format produced no rows.
+/// #168). The legacy set keeps the same column ORDER minus State (and
+/// without Command, so a CLI rejecting either new field still yields rows);
+/// the parser derives state from the Status text.
 pub const PS_FORMAT_LEGACY: &str =
     "{{.ID}}\\t{{.Names}}\\t{{.Image}}\\t{{.Status}}\\t{{.Ports}}\\t{{.CreatedAt}}";
 
@@ -113,6 +120,19 @@ pub const PS_FORMAT_LEGACY: &str =
 /// parser splits the `DBXDOCKER_PS` section on it; absent means the modern
 /// attempt produced rows (or the host is empty).
 pub const PS_LEGACY_MARKER: &str = "DBXDOCKER_PS_LEGACY";
+
+/// Tab-separated templates for the read-only resource lists shown next to
+/// containers (images / volumes / networks). Same one-round-trip collector
+/// contract as [`PS_FORMAT`]; parsers only require the identifying prefix and
+/// default trailing columns so old CLIs that drop columns still list rows.
+pub const IMAGES_FORMAT: &str = "{{.ID}}\\t{{.Repository}}\\t{{.Tag}}\\t{{.Size}}\\t{{.CreatedAt}}";
+pub const VOLUMES_FORMAT: &str = "{{.Name}}\\t{{.Driver}}\\t{{.Mountpoint}}\\t{{.Scope}}";
+pub const NETWORKS_FORMAT: &str = "{{.ID}}\\t{{.Name}}\\t{{.Driver}}\\t{{.Scope}}";
+
+/// Section markers delimiting the resource list sections after `DBXDOCKER_PS`.
+pub const IMAGES_MARKER: &str = "DBXDOCKER_IMAGES";
+pub const VOLUMES_MARKER: &str = "DBXDOCKER_VOLUMES";
+pub const NETWORKS_MARKER: &str = "DBXDOCKER_NETWORKS";
 
 /// `docker stats` row template: one JSON object per sample carrying CPU%,
 /// memory usage/limit, network/block IO and PIDs (Docker ≥17.09). Older

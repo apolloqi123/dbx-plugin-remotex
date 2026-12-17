@@ -9,25 +9,30 @@
 // 状态/轮询/动作在 composables/useDockerContainers，纯逻辑在 lib/dockerPanelModel，
 // 三个 UI 块在 DockerEnginePopover / DockerRowMenu / DockerConfirmDialog。
 import { computed, onScopeDispose, onUnmounted, ref, watch } from "vue";
-import { ChevronDown, Loader2, RefreshCw, X } from "@lucide/vue";
+import { Loader2, X } from "@lucide/vue";
 import type { DockerEngineSettings } from "../lib/dockerEngine";
 import type { DockerActionName } from "../lib/dockerActions";
 import {
   dockerExecCommand,
-  dockerStateClass,
   filterContainers,
   isDockerContainerRunning,
   searchContainers,
+  searchImages,
+  searchNetworks,
+  searchVolumes,
   type ContainerFilter,
   type DockerContainer,
+  type DockerListView,
 } from "../lib/dockerPanelModel";
 import { createRowMenuController } from "../lib/dockerRowMenu";
 import { useDockerContainers } from "../composables/useDockerContainers";
 import DockerEnginePopover from "./DockerEnginePopover.vue";
-import DockerRowMenu from "./DockerRowMenu.vue";
 import DockerConfirmDialog from "./DockerConfirmDialog.vue";
-import DockerSearchField from "./DockerSearchField.vue";
+import DockerListToolbar from "./DockerListToolbar.vue";
 import DockerWhaleLogo from "./DockerWhaleLogo.vue";
+import DockerResourceTabs from "./DockerResourceTabs.vue";
+import DockerResourceList from "./DockerResourceList.vue";
+import DockerContainerRow from "./DockerContainerRow.vue";
 
 const props = defineProps<{
   t: (key: string, values?: Record<string, string | number>) => string;
@@ -45,6 +50,8 @@ const emit = defineEmits<{
   (e: "logs", container: DockerContainer): void;
   /** 行菜单「Files」：打开该容器的文件详情。 */
   (e: "files", container: DockerContainer): void;
+  /** 资源类型页签切换：父组件在非容器视图隐藏详情分栏。 */
+  (e: "view", view: DockerListView): void;
   /** 页头 X：关闭整个容器管理分屏（详情收起由详情页头的 X 负责）。 */
   (e: "close"): void;
 }>();
@@ -57,12 +64,20 @@ const {
   toggleEngineSettings,
   applyEngineSettings,
   containers,
+  images,
+  volumes,
+  networks,
   available,
   needsSudo,
   loading,
   listError,
   pollPaused,
+  resourcesLoaded,
+  resourcesLoading,
+  resourcesError,
   refresh,
+  loadResources,
+  markTargetChanged,
   retryPolling,
   actionError,
   rowBusy,
@@ -74,19 +89,61 @@ const {
   sessionId: () => props.sessionId,
   connectionId: () => props.connectionId,
 });
+// —— 资源类型页签：容器 / 镜像 / 卷 / 网络 —————————————————————
+const activeView = ref<DockerListView>("containers");
+const resourceView = computed<"images" | "volumes" | "networks">(() =>
+  activeView.value === "volumes" ? "volumes" : activeView.value === "networks" ? "networks" : "images",
+);
+function setActiveView(view: DockerListView): void {
+  if (view === activeView.value) return;
+  activeView.value = view;
+  // 搜索词只作用于当前资源，切页签清空避免新页签一进来就被旧关键词过滤成空。
+  searchQuery.value = "";
+  emit("view", view);
+  // 镜像/卷/网络按需独立加载，不拖慢容器列表首屏与 10s 轮询。
+  if (view !== "containers") void loadResources();
+}
 
 // —— 状态筛选：默认只显示 running + 5 分钟内停止的容器 —————————————
 const containerFilter = ref<ContainerFilter>("recent");
-
-/** 搜索词（页头输入框）：与状态筛选叠加，空白分词 AND，标识字段支持子序列模糊。 */
+/** 搜索词（页头输入框）：与状态筛选叠加，空白分词 AND，按相关度排序。 */
 const searchQuery = ref("");
 
 const filteredContainers = computed(() =>
   searchContainers(filterContainers(containers.value, containerFilter.value), searchQuery.value),
 );
+const filteredImages = computed(() => searchImages(images.value, searchQuery.value));
+const filteredVolumes = computed(() => searchVolumes(volumes.value, searchQuery.value));
+const filteredNetworks = computed(() => searchNetworks(networks.value, searchQuery.value));
+
+const activeFilteredCount = computed(() => {
+  if (activeView.value === "images") return filteredImages.value.length;
+  if (activeView.value === "volumes") return filteredVolumes.value.length;
+  if (activeView.value === "networks") return filteredNetworks.value.length;
+  return filteredContainers.value.length;
+});
 
 const searchActive = computed(() => searchQuery.value.trim().length > 0);
+const searchPlaceholder = computed(() => {
+  if (activeView.value === "images") return props.t("docker.searchPlaceholderImages");
+  if (activeView.value === "volumes") return props.t("docker.searchPlaceholderVolumes");
+  if (activeView.value === "networks") return props.t("docker.searchPlaceholderNetworks");
+  return props.t("docker.searchPlaceholder");
+});
 
+const emptyMessage = computed(() => {
+  const query = searchQuery.value.trim();
+  if (activeView.value === "images") {
+    return searchActive.value ? props.t("docker.searchEmptyImages", { query }) : props.t("docker.imagesEmpty");
+  }
+  if (activeView.value === "volumes") {
+    return searchActive.value ? props.t("docker.searchEmptyVolumes", { query }) : props.t("docker.volumesEmpty");
+  }
+  if (activeView.value === "networks") {
+    return searchActive.value ? props.t("docker.searchEmptyNetworks", { query }) : props.t("docker.networksEmpty");
+  }
+  return searchActive.value ? props.t("docker.searchEmpty", { query }) : props.t("docker.empty");
+});
 /** 齿轮弹层开合：只在关闭时落状态（与 reka 的 update:open 语义一致）。 */
 function setEngineOpen(open: boolean): void {
   if (!open) engineOpen.value = false;
@@ -95,7 +152,6 @@ function setEngineOpen(open: boolean): void {
 function setEngineDraft(draft: DockerEngineSettings): void {
   engineDraft.value = draft;
 }
-
 // —— 选中规则：首个 running，否则首个；消失则回退同一规则 —————————————
 const selectedId = ref("");
 /** 最近一次上抛的选中签名（id + 身份字段）。轮询重复命中同一容器时不重复
@@ -134,15 +190,23 @@ function applySelection(rows: DockerContainer[]): void {
   emitSelection(current);
 }
 
-watch(filteredContainers, (rows) => applySelection(rows), { flush: "post" });
+// 仅在容器页签同步选中：浏览镜像/卷/网络时搜索词会重算 filteredContainers，
+// 不能让它改写选中容器或上抛 null 把已打开的详情卸载。
+watch([filteredContainers, activeView], ([rows, view]) => {
+  if (view === "containers") applySelection(rows);
+}, { flush: "post" });
 // 连接切换：旧连接的选中项/去重标记立即失效；等新列表落地（watch containers）
 // 再按规则选中，避免把上一台机器的容器重新抛给父组件。
 watch([() => props.sessionId, () => props.connectionId], () => {
   selectedId.value = "";
   lastSignature = "";
-  // 立即按新目标重采一遍；否则首轮选中要等下一次 10s 轮询，
-  // 面板会长时间停在空列表/旧容器上。
-  void refreshList();
+  activeView.value = "containers";
+  searchQuery.value = "";
+  emit("view", "containers");
+  markTargetChanged();
+  // 立即按新目标重采并恢复轮询；否则首轮选中要等下一次 10s 轮询，
+  // 或旧目标停掉的定时器不会重启。
+  void retryList();
 });
 
 function selectRow(container: DockerContainer): void {
@@ -173,7 +237,6 @@ function menuOpenFiles(container: DockerContainer): void {
   emitSelection(container, true);
   emit("files", container);
 }
-
 function menuOpenInTerminal(container: DockerContainer): void {
   rowMenu.close();
   openInTerminal(container);
@@ -181,11 +244,11 @@ function menuOpenInTerminal(container: DockerContainer): void {
 
 /** 显式刷新：拉列表，选中项变化（含清空/状态变化）经 watch → select 上抛。 */
 function refreshList(): Promise<void> {
-  return refresh();
+  return activeView.value === "containers" ? refresh() : loadResources(true);
 }
-
 function retryList(): Promise<void> {
-  return retryPolling();
+  if (activeView.value === "containers") return retryPolling();
+  return Promise.all([loadResources(true), retryPolling()]).then(() => undefined);
 }
 
 // —— 「在终端打开」（window 事件 → App.vue 填入输入行，不回车）——————————
@@ -218,27 +281,24 @@ const running = (container: DockerContainer): boolean => isDockerContainerRunnin
       <span class="ui-icon-tile ui-tone-blue container-list-logo"><DockerWhaleLogo /></span>
       <strong class="container-list-title">{{ props.t("docker.title") }}</strong>
       <span v-if="mode === 'local'" class="docker-source-badge">{{ props.t("docker.localSource") }}</span>
-      <span v-if="available && filteredContainers.length" class="docker-count">{{ filteredContainers.length }}</span>
-      <span class="container-list-spacer" />
-      <DockerSearchField
-        :model-value="searchQuery"
-        :placeholder="props.t('docker.searchPlaceholder')"
+      <span v-if="available && activeFilteredCount" class="docker-count">{{ activeFilteredCount }}</span>
+      <span v-if="activeView !== 'containers'" class="container-list-spacer" />
+      <DockerListToolbar
+        v-if="activeView === 'containers'"
+        inline
+        :t="props.t"
+        :search="searchQuery"
+        :placeholder="searchPlaceholder"
         :clear-label="props.t('docker.searchClear')"
-        @update:model-value="searchQuery = $event"
+        :show-filter="true"
+        :filter="containerFilter"
+        :paused="pollPaused"
+        :busy="loading"
+        @update:search="searchQuery = $event"
+        @update:filter="containerFilter = $event"
+        @refresh="refreshList"
+        @retry="retryList"
       />
-      <div class="container-filter-wrap">
-        <select
-          v-model="containerFilter"
-          class="container-filter-select"
-          :aria-label="props.t('docker.filterLabel')"
-        >
-          <option value="recent">{{ props.t("docker.filterRecent") }}</option>
-          <option value="running">{{ props.t("docker.filterRunning") }}</option>
-          <option value="stopped">{{ props.t("docker.filterStopped") }}</option>
-          <option value="all">{{ props.t("docker.filterAll") }}</option>
-        </select>
-        <ChevronDown class="container-filter-chevron" />
-      </div>
       <button
         v-if="engineSettings.cli"
         type="button"
@@ -248,27 +308,6 @@ const running = (container: DockerContainer): boolean => isDockerContainerRunnin
         @click="toggleEngineSettings"
       >
         {{ engineSettings.cli }}
-      </button>
-      <button
-        v-if="pollPaused"
-        type="button"
-        class="docker-link-button"
-        :title="props.t('docker.pollStopped')"
-        :aria-label="props.t('docker.pollStopped')"
-        @click="retryList"
-      >
-        {{ props.t("docker.refresh") }}
-      </button>
-      <button
-        v-else
-        type="button"
-        class="icon-button compact container-refresh"
-        :title="props.t('docker.refresh')"
-        :aria-label="props.t('docker.refresh')"
-        @click="refreshList"
-      >
-        <Loader2 v-if="loading" class="spinning" />
-        <RefreshCw v-else />
       </button>
       <DockerEnginePopover
         :t="props.t"
@@ -290,68 +329,85 @@ const running = (container: DockerContainer): boolean => isDockerContainerRunnin
       </button>
     </header>
 
-    <p v-if="pollPaused" class="docker-hint docker-hint-warn">{{ props.t("docker.pollStopped") }}</p>
-    <p v-if="listError && !pollPaused" class="docker-hint docker-hint-warn" :title="listError">
+    <DockerResourceTabs :t="props.t" :active="activeView" @select="setActiveView" />
+    <DockerListToolbar
+      v-if="activeView !== 'containers'"
+      :t="props.t"
+      :search="searchQuery"
+      :placeholder="searchPlaceholder"
+      :clear-label="props.t('docker.searchClear')"
+      :show-filter="false"
+      :filter="containerFilter"
+      :paused="false"
+      :busy="resourcesLoading"
+      @update:search="searchQuery = $event"
+      @update:filter="containerFilter = $event"
+      @refresh="refreshList"
+      @retry="retryList"
+    />
+
+    <p v-if="activeView === 'containers' && pollPaused" class="docker-hint docker-hint-warn">{{ props.t("docker.pollStopped") }}</p>
+    <p v-if="activeView === 'containers' && listError && !pollPaused" class="docker-hint docker-hint-warn" :title="listError">
       {{ props.t("docker.listFailed") }}
+    </p>
+    <p v-if="activeView !== 'containers' && resourcesError" class="docker-hint docker-hint-warn" :title="resourcesError">
+      {{ props.t("docker.resourcesFailed") }}
     </p>
     <p v-if="actionError" class="docker-hint docker-hint-error" :title="actionError">
       {{ props.t("docker.actionFailed", { error: actionError }) }}
     </p>
 
-    <!-- 加载中 -->
-    <p v-if="loading && available === null" class="docker-empty"><Loader2 class="spinning" />{{ props.t("docker.loading") }}</p>
-
-    <!-- Docker 不可用：弱化空态，按探针结果解释原因（本机 daemon 拒绝走本地文案） -->
-    <div v-else-if="available === false" class="docker-empty">
-      <p class="docker-empty-title">{{ props.t("docker.unavailableTitle") }}</p>
-      <p class="docker-empty-hint">
-        <template v-if="!needsSudo">{{ props.t("docker.unavailableMissing") }}</template>
-        <template v-else-if="mode === 'local'">{{ props.t("docker.unavailableSudoLocal") }}</template>
-        <template v-else>{{ props.t("docker.unavailableSudo") }}</template>
+    <div id="docker-view-panel" class="docker-view-panel" role="tabpanel" :aria-labelledby="`docker-tab-${activeView}`">
+      <!-- 加载中：容器首载用 docker.loading，资源页签按需加载用单独文案 -->
+      <p v-if="loading && available === null" class="docker-empty"><Loader2 class="spinning" />{{ props.t("docker.loading") }}</p>
+      <p v-else-if="activeView !== 'containers' && resourcesLoading && !resourcesLoaded" class="docker-empty">
+        <Loader2 class="spinning" />{{ props.t("docker.loadingResources") }}
       </p>
-    </div>
 
-    <!-- 空列表（有搜索词时提示“无匹配”，并保留清除入口） -->
-    <p v-else-if="!filteredContainers.length" class="docker-empty">
-      <template v-if="searchActive">{{ props.t("docker.searchEmpty", { query: searchQuery.trim() }) }}</template>
-      <template v-else>{{ props.t("docker.empty") }}</template>
-    </p>
+      <!-- Docker 不可用：弱化空态，按探针结果解释原因（本机 daemon 拒绝走本地文案） -->
+      <div v-else-if="available === false" class="docker-empty">
+        <p class="docker-empty-title">{{ props.t("docker.unavailableTitle") }}</p>
+        <p class="docker-empty-hint">
+          <template v-if="!needsSudo">{{ props.t("docker.unavailableMissing") }}</template>
+          <template v-else-if="mode === 'local'">{{ props.t("docker.unavailableSudoLocal") }}</template>
+          <template v-else>{{ props.t("docker.unavailableSudo") }}</template>
+        </p>
+      </div>
 
-    <!-- 容器行：名称 + 状态徽标在上，镜像/端口/状态文案在下（窄列可读） -->
-    <ul v-else class="container-rows" role="listbox" :aria-label="props.t('docker.title')">
-      <li v-for="container in filteredContainers" :key="container.id" class="container-row-item">
-        <button
-          type="button"
-          role="option"
-          class="container-row"
-          :class="{ 'is-selected': selectedId === container.id }"
-          :aria-selected="selectedId === container.id"
-          :data-container-id="container.id"
-          @click="selectRow(container)"
-        >
-          <span class="container-row-line">
-            <strong class="mono container-row-name" :title="container.id">{{ container.name || container.id.slice(0, 12) }}</strong>
-            <span class="docker-badge" :class="dockerStateClass(container.state)">{{ container.state }}</span>
-          </span>
-          <span class="mono container-row-meta" :title="container.image">{{ container.image }}</span>
-          <span v-if="container.ports" class="mono container-row-meta" :title="container.ports">{{ container.ports }}</span>
-          <small v-if="container.status" class="container-row-status" :title="container.status">{{ container.status }}</small>
-        </button>
-        <DockerRowMenu
+      <!-- 空列表（有搜索词时提示“无匹配”，并保留清除入口） -->
+      <p v-else-if="!activeFilteredCount" class="docker-empty">{{ emptyMessage }}</p>
+
+      <!-- 容器行：名称 + 状态徽标在上，镜像/端口/状态文案在下（窄列可读） -->
+      <ul v-else-if="activeView === 'containers'" class="container-rows" role="listbox" :aria-label="props.t('docker.title')">
+        <DockerContainerRow
+          v-for="container in filteredContainers"
+          :key="container.id"
           :t="props.t"
           :container="container"
+          :selected="selectedId === container.id"
           :menu="rowMenu"
           :fill-requested="fillRequestedId === container.id"
           :busy="rowBusy(container)"
           :running="running(container)"
           :can-open-terminal="mode === 'ssh'"
+          @select="selectRow"
           @action="(action) => runMenuAction(container, action)"
           @logs="menuOpenLogs(container)"
           @files="menuOpenFiles(container)"
           @terminal="menuOpenInTerminal(container)"
         />
-      </li>
-    </ul>
+      </ul>
+
+      <!-- 镜像 / 卷 / 网络：只读资源列表 -->
+      <DockerResourceList
+        v-else
+        :t="props.t"
+        :view="resourceView"
+        :images="filteredImages"
+        :volumes="filteredVolumes"
+        :networks="filteredNetworks"
+      />
+    </div>
 
     <!-- kill/rm 强制确认 -->
     <DockerConfirmDialog
@@ -382,7 +438,7 @@ const running = (container: DockerContainer): boolean => isDockerContainerRunnin
   flex: 0 0 auto;
   align-items: center;
   gap: 6px;
-  padding: 2px 4px;
+  padding: 3px 6px 1px;
 }
 
 .container-list-title {
@@ -397,38 +453,6 @@ const running = (container: DockerContainer): boolean => isDockerContainerRunnin
 .docker-count {
   font-size: 11px;
   opacity: 0.65;
-}
-
-.container-filter-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.container-filter-select {
-  appearance: none;
-  height: 20px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
-  padding: 0 18px 0 6px;
-  background: var(--background);
-  color: var(--foreground);
-  font-size: 10px;
-  cursor: pointer;
-  outline: none;
-}
-
-.container-filter-select:focus {
-  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
-}
-
-.container-filter-chevron {
-  position: absolute;
-  right: 4px;
-  width: 10px;
-  height: 10px;
-  pointer-events: none;
-  color: var(--muted-foreground);
 }
 
 .docker-source-badge,
@@ -449,6 +473,13 @@ const running = (container: DockerContainer): boolean => isDockerContainerRunnin
   cursor: pointer;
 }
 
+.docker-view-panel {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .container-rows {
   display: flex;
   flex: 1 1 auto;
@@ -460,53 +491,6 @@ const running = (container: DockerContainer): boolean => isDockerContainerRunnin
   list-style: none;
   border-top: 1px solid var(--border, rgba(128, 128, 128, 0.25));
 }
-
-.container-row-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 2px;
-  border-bottom: 1px solid var(--border, rgba(128, 128, 128, 0.15));
-}
-
-.container-row-item:hover {
-  background: color-mix(in srgb, var(--foreground) 5%, transparent);
-}
-
-.container-row {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  border: none;
-  background: none;
-  color: inherit;
-  text-align: left;
-  padding: 4px 6px;
-  cursor: pointer;
-  font: inherit;
-}
-
-.container-row.is-selected {
-  background: color-mix(in srgb, var(--primary) 14%, transparent);
-}
-
-.container-row-line {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-}
-
-.container-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); font-size: 11.5px; font-weight: 600; letter-spacing: -0.005em; }
-.container-row-meta,
-.container-row-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--text-2xs); }
-.container-row-status { color: color-mix(in srgb, var(--muted-foreground) 80%, transparent); }
-.docker-badge { display: inline-block; flex: 0 0 auto; border-radius: var(--radius-pill); padding: 0 6px; background: color-mix(in srgb, var(--muted-foreground) 16%, transparent); color: color-mix(in srgb, var(--foreground) 82%, transparent); font-size: 9.5px; font-weight: 600; line-height: 15px; }
-.docker-state-running { background: var(--tone-emerald-soft); color: var(--tone-emerald); }
-.docker-state-paused,
-.docker-state-restarting { background: var(--tone-amber-soft); color: var(--tone-amber); }
-.docker-state-dead { background: var(--tone-rose-soft); color: var(--tone-rose); }
 
 .docker-empty {
   opacity: 0.65;
@@ -539,16 +523,6 @@ const running = (container: DockerContainer): boolean => isDockerContainerRunnin
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.docker-link-button {
-  background: none;
-  border: none;
-  color: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  text-decoration: underline;
-  padding: 2px;
 }
 
 .spinning {

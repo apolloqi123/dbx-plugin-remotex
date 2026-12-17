@@ -5,15 +5,11 @@ import {
   aiCompletionAvailable,
   aiRecommendationsAvailable,
   clearAiRecommendations,
-  generateAiText,
-  listAiModels,
   openAiConversation,
-  pickDefaultAiModel,
   setAiRecommendations,
 } from "../../../agent/lib/aiBridge";
 import { TailCapture } from "../../../agent/lib/aiCapture";
-import { parseAiResultText } from "../../../agent/lib/aiResultParse";
-import { buildAiAssistRequest, buildAiFixPrompt, buildAiFixRequest } from "../../../agent/lib/aiRequests";
+import { buildAiAssistRequest, buildAiFixAssistantPrompt } from "../../../agent/lib/aiRequests";
 import { loadAiSettings, saveAiSettings, sanitizeAiSettings, type AiSettings } from "../../../agent/lib/aiSettings";
 import { shouldOfferAiFix } from "../../../agent/lib/aiFix";
 import type { Osc633StreamUpdates } from "../../lib/panels/terminalCommandMarkers";
@@ -52,7 +48,8 @@ export function useAiAssistant(options: {
   commandMarker: () => { command: string; active: boolean };
   suggestionViewportHeight: () => number;
   readSuggestionAnchor: () => { y: number } | null;
-  replaceLine: (command: string) => void;
+  /** 打开插件内置 AI 助手并发送失败命令诊断请求。 */
+  openAssistantWithPrompt: (prompt: string) => void;
 }) {
   const { t, showNotice } = options;
 
@@ -70,6 +67,13 @@ export function useAiAssistant(options: {
 
   function aiBridgeOk(): boolean {
     return aiBridgeAvailable(window.dbxPlugin);
+  }
+
+  /** 插件内置 AI 助手可用：桌面直连模型能力或本机 Agent 通道（plugin invoke）
+   *  任一在位即可；不再依赖旧宿主 host.ai.openConversation 能力位。 */
+  function assistantAvailable(): boolean {
+    const api = window.dbxPlugin;
+    return aiCompletionAvailable(api) || typeof api?.invoke === "function";
   }
 
   function updateAiSettings(patch: Partial<AiSettings>) {
@@ -127,49 +131,22 @@ export function useAiAssistant(options: {
     void clearAiRecommendations(window.dbxPlugin).catch(() => undefined);
   }
 
-  /** 修复条发起：优先直连生成（aiCompletion 能力位，桌面运行时）——列模型 →
-   *  挑默认 → generateText → **用户显式确认后回填输入行**（不回车不执行，
-   *  红线不变）；直连不可用/失败/取消回退面板会话（ask/agent 由设置 opt-in）。
-   *  首次发送过快照预览确认（记「不再询问」）。 */
+  /** 修复条发起：首次发送过快照预览确认（记「不再询问」），确认后打开插件
+   *  内置 AI 助手面板并发送失败命令诊断请求（命令/退出码/脱敏输出快照）。 */
   async function aiFixFromBar() {
     const bar = aiFixBar.value;
     if (!bar) return;
-    const api = window.dbxPlugin;
-    if (!aiBridgeOk()) {
-      showNotice(t("aiFix.unavailable"));
-      return;
-    }
     if (!aiSettingsState.value.fixConsent) {
       const message = `${t("aiFix.confirmBody", { command: bar.command, code: String(bar.exitCode) })}\n\n${bar.output}`;
       const accepted = await confirmDialog(message);
       if (!accepted) return;
       updateAiSettings({ fixConsent: true });
     }
-    if (aiCompletionAvailable(api)) {
-      try {
-        const model = pickDefaultAiModel(await listAiModels(api));
-        if (!model) throw new Error("no configured ai model");
-        const prompt = buildAiFixPrompt({ command: bar.command, exitCode: bar.exitCode, output: bar.output });
-        const result = (await generateAiText(api, { configId: model.configId, model: model.model, prompt })).trim();
-        // Warp 同款默认插入（2026-10-02 体验反馈，与 `#` 路径一致）：生成即回填
-        // 光标处，不弹回填确认——回填不等于执行，回车权仍在用户；Why 行走通知。
-        const parsed = parseAiResultText(result);
-        if (!parsed) throw new Error("empty ai response");
-        aiFixBar.value = null;
-        clearFixRecommendation();
-        options.replaceLine(parsed.command);
-        showNotice(parsed.why || t("aiFix.filledNotice"));
-        return;
-      } catch {
-        // 直连失败（无模型/宿主确认取消/供应商错误已泛化）→ 回退面板会话。
-      }
-    }
-    const sent = await openAiConversation(api, buildAiFixRequest({ command: bar.command, exitCode: bar.exitCode, output: bar.output, context: aiContextExtras(), agentMode: aiSettingsState.value.agentMode })).catch(() => false);
-    if (sent) {
-      aiFixBar.value = null;
-      clearFixRecommendation();
-    }
-    showNotice(t(sent ? "aiFix.sentNotice" : "aiFix.unavailable"));
+    const prompt = buildAiFixAssistantPrompt({ command: bar.command, exitCode: bar.exitCode, output: bar.output, locale: options.getLocale() });
+    aiFixBar.value = null;
+    clearFixRecommendation();
+    options.openAssistantWithPrompt(prompt);
+    showNotice(t("aiFix.sentNotice"));
   }
 
   /** 无选区时取 buffer 尾部 n 行（可读文本；发送前统一过脱敏管线）。 */
@@ -214,13 +191,14 @@ export function useAiAssistant(options: {
    *  调用——快进快出命令 E/C/D 同 chunk，快照必须含同 chunk 正文）：非零退出 +
    *  门干净 + 非预期非零命令（test/grep 豁免，lib/aiFix）→ 以当前快照出条；
    *  anchorY 取当前光标行顶。 */
-  function maybeOfferAiFix(updates: Osc633StreamUpdates) {
+  function maybeOfferAiFix(updates: Osc633StreamUpdates, commandTracked = true) {
+    if (!commandTracked) return;
     const exitCode = updates.lastExitCode;
     const command = options.commandMarker().command;
     if (typeof exitCode !== "number" || exitCode === 0 || !command) return;
     if (
       !shouldOfferAiFix(
-        { bridgeAvailable: aiBridgeOk(), fixEnabled: aiSettingsState.value.fix, alternateActive: options.terminal()?.buffer.active.type === "alternate" },
+        { bridgeAvailable: assistantAvailable(), fixEnabled: aiSettingsState.value.fix, alternateActive: options.terminal()?.buffer.active.type === "alternate" },
         exitCode,
         command,
       )

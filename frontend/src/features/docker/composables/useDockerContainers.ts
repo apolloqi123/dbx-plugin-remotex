@@ -26,10 +26,15 @@ import {
   LIST_TIMEOUT_MS,
   POLL_MAX_FAILURES,
   POLL_MS,
+  RESOURCES_TIMEOUT_MS,
   dockerListPayload,
   dockerListSignature,
+  dockerResourcesPayload,
   type DockerConfirmTarget,
   type DockerContainer,
+  type DockerImage,
+  type DockerNetwork,
+  type DockerVolume,
 } from "../lib/dockerPanelModel";
 
 // —— 会话解析（SideNavPanel 不透传 session，面板自取最近存活会话）———————
@@ -70,7 +75,10 @@ export function useDockerContainers(options: UseDockerContainersOptions = {}) {
     if (errors.cli || errors.endpoints) return;
     engineSettings.value = settings;
     saveDockerEngineSettings(connectionKey.value, settings);
-    void refresh();
+    const reloadResources = resourcesLoaded.value;
+    markTargetChanged();
+    void retryPolling();
+    if (reloadResources) void loadResources(true);
   }
 
   async function resolveMode(): Promise<DockerPanelMode> {
@@ -125,32 +133,101 @@ export function useDockerContainers(options: UseDockerContainersOptions = {}) {
 
   // —— 列表 + 轮询（10s；3 连败停轮询，弱化空态）——————————————
   const containers = ref<DockerContainer[]>([]);
+  const images = ref<DockerImage[]>([]);
+  const volumes = ref<DockerVolume[]>([]);
+  const networks = ref<DockerNetwork[]>([]);
   const available = ref<boolean | null>(null);
   const needsSudo = ref(false);
   const loading = ref(false);
   const listError = ref("");
   const pollPaused = ref(false);
+  const resourcesLoaded = ref(false);
+  const resourcesLoading = ref(false);
+  const resourcesError = ref("");
 
   let pollTimer: ReturnType<typeof setInterval> | undefined;
   let consecutiveFailures = 0;
   /** 上一轮列表签名（同签名不替换数组，避免每 10s 重渲染整个面板）。 */
   let lastListSignature = "";
+  /** 上一次实际查询的目标；切换连接时先清旧数据，避免旧容器串到新连接。 */
+  let lastTargetKey = "";
+  /** 请求在途时又收到刷新（如连接切换）：当前请求收尾后补一次刷新。 */
+  let pendingRefresh = false;
+  let disposed = false;
+  let targetGeneration = 0;
+  let activeGeneration = -1;
+
+  function currentTargetKey(): string {
+    const bound = readSessionId();
+    if (bound) return `ssh|${bound}|${readConnectionId()}`;
+    if (mode.value === "local") return `local||${readConnectionId()}`;
+    return `ssh|${sessionId.value}|${readConnectionId()}`;
+  }
+
+  /** 立即清空列表与探针状态（连接切换时先隐藏旧目标内容）。 */
+  function clearLists(): void {
+    lastListSignature = "";
+    containers.value = [];
+    images.value = [];
+    volumes.value = [];
+    networks.value = [];
+    resourcesLoaded.value = false;
+    resourcesLoading.value = false;
+    resourcesError.value = "";
+    available.value = null;
+    needsSudo.value = false;
+    listError.value = "";
+  }
+
+  /** 连接/会话 prop 变化：递增目标代际，使在途旧请求的结果失效并清掉旧目标状态。 */
+  function markTargetChanged(): void {
+    targetGeneration += 1;
+    pendingRefresh = loading.value;
+    consecutiveFailures = 0;
+    pollPaused.value = false;
+    confirmTarget.value = null;
+    confirmBusy.value = false;
+    actionError.value = "";
+    clearLists();
+  }
 
   async function refresh(): Promise<void> {
-    if (loading.value) return;
-    await resolveMode();
+    if (disposed) return;
+    if (loading.value) {
+      if (targetGeneration !== activeGeneration) pendingRefresh = true;
+      return;
+    }
     loading.value = true;
+    listError.value = "";
+    const generation = targetGeneration;
+    activeGeneration = generation;
+    let requestKey = "";
     try {
+      await resolveMode();
+      requestKey = currentTargetKey();
+      const reloadResources = resourcesLoaded.value;
+      if (requestKey !== lastTargetKey) {
+        lastTargetKey = requestKey;
+        clearLists();
+      }
       const payload = dockerListPayload(
         await runDockerChannel(
           dockerChannelKey(sessionId.value, readConnectionId()),
           () => rpc<unknown>("docker/list", dockerParams(), { timeoutMs: LIST_TIMEOUT_MS }),
         ),
       );
+      // 目标在请求期间切换：丢弃旧响应并立即为新目标重采，不把上一台的结果写进来。
+      if (generation !== targetGeneration || currentTargetKey() !== requestKey) {
+        pendingRefresh = true;
+        return;
+      }
       // 轮询结果与上轮一致时复用旧数组：列表/详情的整个子树不做无谓重渲染。
-      // 签名带上连接键：切换连接后即使容器行相同也必须重新下发（选中规则会重置）。
-      const connectionKeyForList = `${sessionId.value}|${readConnectionId()}`;
-      const signature = `${connectionKeyForList}|${dockerListSignature(payload.available, payload.needsSudo, payload.containers)}`;
+      // 签名带上目标键：切换连接后即使容器行相同也必须重新下发（选中规则会重置）。
+      const signature = `${requestKey}|${dockerListSignature(
+        payload.available,
+        payload.needsSudo,
+        payload.containers,
+      )}`;
       if (signature !== lastListSignature) {
         lastListSignature = signature;
         containers.value = payload.containers;
@@ -160,12 +237,51 @@ export function useDockerContainers(options: UseDockerContainersOptions = {}) {
       listError.value = "";
       consecutiveFailures = 0;
       pollPaused.value = false;
+      if (reloadResources && !resourcesLoaded.value) void loadResources(true);
     } catch (cause) {
+      if (requestKey && (generation !== targetGeneration || currentTargetKey() !== requestKey)) {
+        pendingRefresh = true;
+        return;
+      }
       consecutiveFailures += 1;
       listError.value = cause instanceof Error ? cause.message : String(cause);
       if (consecutiveFailures >= POLL_MAX_FAILURES) stopPolling();
     } finally {
       loading.value = false;
+      if (pendingRefresh && !disposed) {
+        pendingRefresh = false;
+        void refresh();
+      }
+    }
+  }
+
+  /** 按需加载镜像/卷/网络（独立 RPC，不阻塞容器列表轮询）。 */
+  async function loadResources(force = false): Promise<void> {
+    if (disposed || resourcesLoading.value) return;
+    if (resourcesLoaded.value && !force) return;
+    resourcesLoading.value = true;
+    resourcesError.value = "";
+    const generation = targetGeneration;
+    let requestKey = "";
+    try {
+      await resolveMode();
+      requestKey = currentTargetKey();
+      const payload = dockerResourcesPayload(
+        await runDockerChannel(
+          `${dockerChannelKey(sessionId.value, readConnectionId())}:resources`,
+          () => rpc<unknown>("docker/resources", dockerParams(), { timeoutMs: RESOURCES_TIMEOUT_MS }),
+        ),
+      );
+      if (generation !== targetGeneration || currentTargetKey() !== requestKey) return;
+      images.value = payload.images;
+      volumes.value = payload.volumes;
+      networks.value = payload.networks;
+      resourcesLoaded.value = true;
+    } catch (cause) {
+      if (generation !== targetGeneration || (requestKey && currentTargetKey() !== requestKey)) return;
+      resourcesError.value = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      if (generation === targetGeneration) resourcesLoading.value = false;
     }
   }
 
@@ -208,6 +324,7 @@ export function useDockerContainers(options: UseDockerContainersOptions = {}) {
   });
 
   onUnmounted(() => {
+    disposed = true;
     offVisibility();
     stopPolling();
   });
@@ -285,12 +402,20 @@ export function useDockerContainers(options: UseDockerContainersOptions = {}) {
     resolveMode,
     dockerParams,
     containers,
+    images,
+    volumes,
+    networks,
     available,
     needsSudo,
     loading,
     listError,
     pollPaused,
+    resourcesLoaded,
+    resourcesLoading,
+    resourcesError,
     refresh,
+    loadResources,
+    markTargetChanged,
     retryPolling,
     actionError,
     rowBusy,
