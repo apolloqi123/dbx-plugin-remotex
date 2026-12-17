@@ -113,6 +113,14 @@ async fn run_local(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // Put the shell in its own process group so cap/timeout teardown also
+    // reaches grandchildren that inherited the pipes (Linux dash does not
+    // always exec the final command, leaving `yes`/`sleep` holding stderr open).
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        builder.as_std_mut().process_group(0);
+    }
     if let Some(dir) = cwd.map(str::trim).filter(|dir| !dir.is_empty()) {
         builder.current_dir(dir);
     }
@@ -136,11 +144,25 @@ async fn run_local(
         }),
         Ok((_, _, _, Err(error))) => Err(format!("ai: local process failed: {error}")),
         Err(_elapsed) => {
-            let _ = child.start_kill();
+            kill_local_child(&mut child);
             let _ = child.wait().await;
             Ok(ExecOutcome::timed_out(elapsed_ms(started)))
         }
     }
+}
+
+/// Kills the local child and, on Unix, its whole process group (the spawn
+/// created one). Reaping stays with the caller.
+fn kill_local_child(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        // SAFETY: killpg only signals the process group led by `pid`; a gone
+        // group fails with ESRCH, ignored here.
+        unsafe {
+            libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+    let _ = child.start_kill();
 }
 
 fn elapsed_ms(started: Instant) -> u64 {
@@ -213,8 +235,9 @@ async fn collect_bounded(
                     Ok(n) => {
                         if !append_capped(&mut out_buf, &out_chunk[..n], cap) {
                             out_open = false;
+                            err_open = false;
                             truncated = true;
-                            let _ = child.start_kill();
+                            kill_local_child(child);
                         }
                     }
                     Err(_) => out_open = false,
@@ -225,9 +248,10 @@ async fn collect_bounded(
                     Ok(0) => err_open = false,
                     Ok(n) => {
                         if !append_capped(&mut err_buf, &err_chunk[..n], cap) {
+                            out_open = false;
                             err_open = false;
                             truncated = true;
-                            let _ = child.start_kill();
+                            kill_local_child(child);
                         }
                     }
                     Err(_) => err_open = false,
@@ -368,9 +392,18 @@ mod tests {
     async fn local_output_cap_truncates_and_kills() {
         let dir = tempfile::tempdir().unwrap();
         let runtime = crate::sessions::ssh::SshRuntime::new(dir.path().to_path_buf());
-        let out = run(&runtime, &local_target("s1"), "yes x", None, 5, false)
-            .await
-            .unwrap();
+        // Nested shell reproduces the fork case where a grandchild keeps the
+        // stderr pipe open after the shell is killed.
+        let out = run(
+            &runtime,
+            &local_target("s1"),
+            "sh -c 'yes x'",
+            None,
+            5,
+            false,
+        )
+        .await
+        .unwrap();
         assert!(out.truncated);
         assert_eq!(out.stdout.len(), MAX_OUTPUT_BYTES);
         assert!(!out.timed_out);
