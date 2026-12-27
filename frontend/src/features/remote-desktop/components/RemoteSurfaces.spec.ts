@@ -22,6 +22,13 @@ afterEach(() => {
 });
 
 describe("remote desktop surfaces", () => {
+/** happy-dom has no CompositionEvent data field; build a plain event carrying `data`. */
+function compositionEvent(type: "compositionstart" | "compositionend", data?: string): Event {
+  const event = new Event(type, { bubbles: true });
+  Object.defineProperty(event, "data", { value: data });
+  return event;
+}
+
   it("VNC: macOS Cmd sends Control down and releases it on Cmd keyup", async () => {
     const wrapper = mount(VncSurface, { props: { scaleMode: "fit" } });
     try {
@@ -525,6 +532,131 @@ describe("remote desktop surfaces", () => {
       expect((wrapper.emitted("input") ?? []).map((call) => call[0])).toMatchObject([
         { kind: "key-down", scanCode: 0x1d },
         { kind: "key-down", scanCode: 0x2f },
+      ]);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("RDP: IME composition commits text and keeps candidate keys away from the remote", async () => {
+    const wrapper = mount(RdpSurface, { props: { scaleMode: "fit" } });
+    try {
+      const canvas = wrapper.get("canvas");
+      const element = canvas.element as HTMLCanvasElement;
+      const now = vi.spyOn(performance, "now");
+      now.mockReturnValue(1000);
+      element.dispatchEvent(compositionEvent("compositionstart"));
+      element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 229, bubbles: true, cancelable: true }));
+      await canvas.trigger("keydown", { code: "KeyA", key: "a", isComposing: true });
+      expect(wrapper.emitted("input")).toBeUndefined();
+
+      element.dispatchEvent(compositionEvent("compositionend", "中文"));
+      expect(wrapper.emitted("input")).toEqual([[{ kind: "unicode", text: "中文" }]]);
+
+      // Enter that confirms the IME candidate right after compositionend is swallowed.
+      now.mockReturnValue(1040);
+      await canvas.trigger("keydown", { code: "Enter", key: "Enter" });
+      expect(wrapper.emitted("input")).toHaveLength(1);
+
+      // A later real Enter reaches the remote normally.
+      now.mockReturnValue(1300);
+      await canvas.trigger("keydown", { code: "Enter", key: "Enter" });
+      expect(wrapper.emitted("input")).toHaveLength(2);
+      expect((wrapper.emitted("input") ?? [])[1][0]).toMatchObject({ kind: "key-down", scanCode: 0x1c });
+      now.mockRestore();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("VNC: IME composition commits each character as keysym press/release", async () => {
+    const wrapper = mount(VncSurface, { props: { scaleMode: "fit" } });
+    try {
+      const canvas = wrapper.get("canvas");
+      const element = canvas.element as HTMLCanvasElement;
+      element.dispatchEvent(compositionEvent("compositionstart"));
+      await canvas.trigger("keydown", { code: "Space", key: " ", keyCode: 229 });
+      expect(wrapper.emitted("input")).toBeUndefined();
+
+      element.dispatchEvent(compositionEvent("compositionend", "中a"));
+      expect(wrapper.emitted("input")).toEqual([
+        [{ kind: "key", keysym: 0x01004e2d, pressed: true }],
+        [{ kind: "key", keysym: 0x01004e2d, pressed: false }],
+        [{ kind: "key", keysym: 0x61, pressed: true }],
+        [{ kind: "key", keysym: 0x61, pressed: false }],
+      ]);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("VNC: view-only mode shows a pill and drops pointer, wheel, keyboard and paste input", async () => {
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    const wrapper = mount(VncSurface, { props: { scaleMode: "fit", readOnly: true, readOnlyLabel: "View only" } });
+    try {
+      expect(wrapper.get(".vnc-read-only-pill").text()).toBe("View only");
+      expect(wrapper.get(".vnc-surface-holder").classes()).toContain("is-read-only");
+      const canvas = wrapper.get("canvas");
+      const element = canvas.element as HTMLCanvasElement;
+      const frame = new Uint8Array(44 + 2 * 2 * 4);
+      const view = new DataView(frame.buffer);
+      view.setBigUint64(0, 1n, true);
+      view.setUint32(8, 2, true);
+      view.setUint32(12, 2, true);
+      view.setUint32(24, 2, true);
+      view.setUint32(28, 2, true);
+      view.setUint32(32, 8, true);
+      view.setUint32(36, 2, true);
+      view.setUint32(40, 16, true);
+      (wrapper.vm as unknown as { acceptFrame(frame: Uint8Array): boolean }).acceptFrame(frame);
+      await nextTick();
+      vi.spyOn(element, "getBoundingClientRect").mockReturnValue({
+        x: 0, y: 0, left: 0, top: 0, width: 200, height: 200, right: 200, bottom: 200, toJSON: () => ({}),
+      } as DOMRect);
+
+      element.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 10, clientY: 10, buttons: 1 }));
+      element.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 20, clientY: 20, buttons: 1 }));
+      element.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 20, clientY: 20 }));
+      element.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100, clientX: 10, clientY: 10 }));
+      await canvas.trigger("keydown", { code: "KeyA", key: "a" });
+      await canvas.trigger("keyup", { code: "KeyA", key: "a" });
+      element.dispatchEvent(compositionEvent("compositionend", "中"));
+      const paste = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(paste, "clipboardData", { value: { getData: () => "secret" } });
+      element.dispatchEvent(paste);
+      expect(wrapper.emitted("input")).toBeUndefined();
+      expect(wrapper.emitted("paste-request")).toBeUndefined();
+      expect(wrapper.emitted("clipboard-out")).toBeUndefined();
+
+      await wrapper.setProps({ readOnly: false, readOnlyLabel: "View only" });
+      expect(wrapper.find(".vnc-read-only-pill").exists()).toBe(false);
+      expect(wrapper.get(".vnc-surface-holder").classes()).not.toContain("is-read-only");
+      await canvas.trigger("keydown", { code: "KeyA", key: "a" });
+      element.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 100, clientY: 100, buttons: 1 }));
+      expect((wrapper.emitted("input") ?? []).map((call) => call[0])).toMatchObject([
+        { kind: "key", keysym: 0x61, pressed: true },
+        { kind: "pointer", x: 1, y: 1, buttonMask: 1 },
+      ]);
+    } finally {
+      wrapper.unmount();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("VNC: turning view-only on releases keys already held on the remote", async () => {
+    const wrapper = mount(VncSurface, { props: { scaleMode: "fit" } });
+    try {
+      const canvas = wrapper.get("canvas");
+      await canvas.trigger("keydown", { code: "KeyA", key: "a" });
+      await wrapper.setProps({ readOnly: true });
+      const events = (wrapper.emitted("input") ?? []).map((call) => call[0]);
+      expect(events).toMatchObject([
+        { kind: "key", keysym: 0x61, pressed: true },
+        { kind: "key", keysym: 0x61, pressed: false },
       ]);
     } finally {
       wrapper.unmount();

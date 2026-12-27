@@ -16,6 +16,8 @@ export interface VncConnectOptions {
   username?: string;
   password?: string;
   scaleMode: VncScaleMode;
+  /** View-only mode: backend drops keyboard/pointer/wheel input. */
+  readOnly?: boolean;
   /** Dialog path carries explicit input; never merge lifecycle credentials. */
   useStoredCredentials?: boolean;
 }
@@ -38,12 +40,14 @@ const form = reactive({
   username: "",
   password: "",
   scaleMode: "fit" as VncConnectOptions["scaleMode"],
+  readOnly: false,
 });
 
 // 上次连接参数记忆（pluginStore，跨会话保留；VNC 密码不落盘）。
 const VNC_LAST_KEY = "vnc-connect-last";
 for (const [key, value] of Object.entries(loadLastConnectParams<VncConnectOptions>(VNC_LAST_KEY))) {
   if (typeof value === "string" && key in form) (form as unknown as Record<string, unknown>)[key] = value;
+  if (key === "readOnly" && typeof value === "boolean") form.readOnly = value;
 }
 function persistLastVncForm() {
   persistLastConnectParams(VNC_LAST_KEY, {
@@ -51,6 +55,7 @@ function persistLastVncForm() {
     port: form.port,
     username: form.username,
     scaleMode: form.scaleMode,
+    readOnly: form.readOnly,
   });
 }
 const hostError = ref(false);
@@ -113,6 +118,7 @@ function submit() {
     host,
     port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : 5900,
     scaleMode: form.scaleMode,
+    readOnly: form.readOnly,
     ...(form.username.trim() ? { username: form.username.trim() } : {}),
     ...(form.password ? { password: form.password } : {}),
     useStoredCredentials: false,
@@ -156,6 +162,10 @@ function submit() {
           </select>
         </label>
       </div>
+      <label class="vnc-readonly-toggle" :title="t('vnc.readOnlyHint')">
+        <input v-model="form.readOnly" type="checkbox" data-testid="vnc-read-only" />
+        <span>{{ t("vnc.readOnly") }}</span>
+      </label>
       <p v-if="passwordError" class="muted vnc-password-error">{{ t("vnc.passwordError") }}</p>
       <p class="muted vnc-password-hint">{{ t("vnc.rememberHint") }}</p>
       <footer>
@@ -195,5 +205,14 @@ function submit() {
   margin: 0 0 8px;
   font-size: 11px;
   color: var(--danger, #dc2626);
+}
+.vnc-readonly-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 6px 0 2px;
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  cursor: pointer;
 }
 </style>

@@ -15,6 +15,7 @@ const props = defineProps<{
   /** null = unknown; false = server refused SetDesktopSize (macOS Screen Sharing). */
   vncResizeSupported: boolean | null;
   vncDesktopSize: { width: number; height: number } | null;
+  vncReadOnly: boolean;
   actions: VncToolbarActions;
 }>();
 
@@ -32,6 +33,7 @@ const {
   isVncResolutionActive,
   enableVncAutoFit,
   applyVncCustomResolution,
+  toggleVncReadOnly,
   closeVncSession,
   openRemoteFileTransfer,
 } = props.actions;
@@ -69,6 +71,14 @@ const {
       </PopoverContent>
     </Popover>
   </div>
+  <button
+    class="icon-button icon-cyan vnc-read-only-toggle"
+    :class="{ 'is-active': vncReadOnly }"
+    :title="t(vncReadOnly ? 'vnc.readOnly.off' : 'vnc.readOnly.on')"
+    :aria-label="t(vncReadOnly ? 'vnc.readOnly.off' : 'vnc.readOnly.on')"
+    :aria-pressed="vncReadOnly"
+    @click="toggleVncReadOnly"
+  ><WorkbenchGlyph :name="vncReadOnly ? 'eye-off' : 'eye'" /></button>
   <button class="icon-button icon-cyan" :title="t('remoteFiles.open')" :aria-label="t('remoteFiles.open')" @click="openRemoteFileTransfer"><WorkbenchGlyph name="transfers" /></button>
   <button class="icon-button icon-emerald" :title="t('vnc.disconnect')" :aria-label="t('vnc.disconnect')" @click="closeVncSession"><WorkbenchGlyph name="power" /></button>
 </template>
@@ -78,7 +88,7 @@ const {
 .font-step-label { font-size: 11px; font-weight: 600; line-height: 1; letter-spacing: 0; }
 /* VNC 缩放三档按钮组：与 RDP 组同密度、同激活态。 */
 .vnc-scale-group { display: flex; align-items: center; gap: 1px; }
-.vnc-scale-button.is-active, .vnc-resolution-trigger.is-active { color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent); box-shadow: none; }
+.vnc-scale-button.is-active, .vnc-resolution-trigger.is-active, .vnc-read-only-toggle.is-active { color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent); box-shadow: none; }
 .vnc-scale-button .font-step-label { font-size: 10px; letter-spacing: .02em; }
 /* VNC 分辨率弹层：预设网格 + 自定义宽高行。 */
 .vnc-resolution-popover h3 { margin: 2px 4px 8px; font-size: 12px; }

@@ -26,6 +26,7 @@ export interface RdpConnectionContext {
   rdpDomain?: string;
   rdpWidth?: number;
   rdpHeight?: number;
+  rdpScaleFactor?: number;
   rdpCertificatePolicy?: "prompt" | "strict" | "accept-temporarily";
   rdpClipboard?: boolean;
   rdpInteractiveLogon?: boolean;
@@ -216,6 +217,7 @@ export function useRdpWorkbench(options: {
       ...(conn.rdpDomain ? { domain: conn.rdpDomain } : {}),
       width: rdpPersistedSize.value?.width ?? conn.rdpWidth ?? auto.width,
       height: rdpPersistedSize.value?.height ?? conn.rdpHeight ?? auto.height,
+      scaleFactor: conn.rdpScaleFactor ?? 100,
       certificatePolicy: conn.rdpCertificatePolicy ?? "prompt",
       clipboard: conn.rdpClipboard ?? true,
       scaleMode: "fit",
@@ -343,6 +345,7 @@ async function startRdpFromConnection(): Promise<boolean> {
     // rdp_resolution > 窗口物理尺寸。
     width: persisted?.width ?? auto?.width ?? conn.rdpWidth ?? 1280,
     height: persisted?.height ?? auto?.height ?? conn.rdpHeight ?? 800,
+    scaleFactor: conn.rdpScaleFactor ?? 100,
     certificatePolicy: conn.rdpCertificatePolicy ?? "prompt",
     clipboard: conn.rdpClipboard ?? true,
     scaleMode: "fit",

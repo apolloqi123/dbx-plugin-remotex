@@ -104,6 +104,8 @@ export interface VncToolbarActions {
   isVncResolutionActive(width: number, height: number): boolean;
   enableVncAutoFit(): void;
   applyVncCustomResolution(): void;
+  /** Toggle view-only mode (drops remote input) on the live VNC session. */
+  toggleVncReadOnly(): void;
   closeVncSession(): void;
   /** Open the host ↔ remote file transfer window (SFTP companion channel). */
   openRemoteFileTransfer(): void;

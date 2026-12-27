@@ -29,6 +29,7 @@ impl std::fmt::Debug for RdpStartRequest {
             .field("domain", &self.domain)
             .field("width", &self.width)
             .field("height", &self.height)
+            .field("scale_factor", &self.scale_factor)
             .field("use_nla", &self.use_nla)
             .field("autologon", &self.autologon)
             .field("certificate_policy", &self.certificate_policy)
@@ -85,6 +86,8 @@ pub struct RdpStartRequest {
     /// Initial desktop size; defaults to 1280x800.
     pub width: Option<u16>,
     pub height: Option<u16>,
+    /// TS_UD_CS_CORE DesktopScaleFactor (100 = 1:1, 100..=500; default 100).
+    pub scale_factor: Option<u32>,
     /// NLA (CredSSP) on/off; default true via preferences.
     pub use_nla: Option<bool>,
     /// 是否让服务端自动登录（Client Info 的 INFO_AUTOLOGON）；默认 true。
@@ -168,6 +171,13 @@ pub struct RdpResizeRequest {
     pub session_id: String,
     pub width: u16,
     pub height: u16,
+    /// Optional new DesktopScaleFactor; omitted keeps the session's current one.
+    pub scale_factor: Option<u32>,
+}
+
+/// Default DesktopScaleFactor when a request omits it (1:1 pixels).
+pub(crate) fn resolve_scale_factor(request: Option<u32>) -> u32 {
+    request.unwrap_or(100)
 }
 
 // —— 文件/文件夹剪贴板（rdp/clipboard-files/*） ——

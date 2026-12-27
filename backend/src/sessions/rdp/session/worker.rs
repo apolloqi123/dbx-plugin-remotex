@@ -208,11 +208,15 @@ pub(crate) async fn run_generation(
                 // 会话内改尺寸：交给 vendored 引擎的 display-control 路径
                 // （Monitor Layout DVC → 服务端 Deactivate-Reactivation）。
                 // 引擎在通道不可用时会自行同会话重拨，本代 worker 不换代。
-                Some(RdpCommand::Resize { width, height }) => {
+                Some(RdpCommand::Resize {
+                    width,
+                    height,
+                    scale_factor,
+                }) => {
                     let sent = input_sender.send(IronRdpInputEvent::Resize {
                         width,
                         height,
-                        scale_factor: 100,
+                        scale_factor,
                         physical_size: None,
                     });
                     if sent.is_err() {

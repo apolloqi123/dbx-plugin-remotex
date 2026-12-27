@@ -613,6 +613,7 @@ fn test_session_entry() -> VncSessionEntry {
         password: None,
         username: None,
         batch_frames: std::sync::atomic::AtomicBool::new(false),
+        read_only: AtomicBool::new(false),
         credential_dir: None,
         scale_mode: ScaleMode::Fit,
         reconnect_attempts: DEFAULT_RECONNECT_ATTEMPTS,
@@ -739,6 +740,98 @@ async fn resize_without_an_engine_reports_not_live() {
         .await
         .expect("deferred resize");
     assert_eq!(response["live"], false);
+}
+
+#[tokio::test]
+async fn read_only_drops_input_but_always_allows_release_all() {
+    let runtime = VncSessionRuntime::new();
+    let session_id = "vnc-read-only".to_string();
+    let entry = Arc::new(test_session_entry());
+    let (sender, mut receiver) = mpsc::channel(4);
+    *entry.command_sender.lock().await = Some(sender);
+    runtime
+        .sessions
+        .write()
+        .await
+        .insert(session_id.clone(), entry.clone());
+
+    let response = runtime
+        .set_read_only(&session_id, true)
+        .await
+        .expect("enable read-only");
+    assert_eq!(response["sessionId"], session_id.as_str());
+    assert_eq!(response["readOnly"], true);
+    assert!(entry.read_only.load(Ordering::Acquire));
+    // Enabling read-only releases keys the remote may still think are held.
+    match receiver.recv().await.expect("release-all command") {
+        VncCommand::Input(VncInputEvent::ReleaseAll) => {}
+        _ => panic!("expected ReleaseAll"),
+    }
+
+    runtime
+        .input(&session_id, VncInputEvent::Key { keysym: 0x61, pressed: true })
+        .await
+        .expect("dropped input");
+    runtime
+        .input(&session_id, VncInputEvent::Pointer { x: 1, y: 2, button_mask: 1 })
+        .await
+        .expect("dropped pointer");
+    assert!(receiver.try_recv().is_err());
+
+    runtime
+        .input(&session_id, VncInputEvent::ReleaseAll)
+        .await
+        .expect("release-all passes");
+    match receiver.recv().await.expect("release-all command") {
+        VncCommand::Input(VncInputEvent::ReleaseAll) => {}
+        _ => panic!("expected ReleaseAll"),
+    }
+
+    let response = runtime
+        .set_read_only(&session_id, false)
+        .await
+        .expect("disable read-only");
+    assert_eq!(response["readOnly"], false);
+    runtime
+        .input(&session_id, VncInputEvent::Key { keysym: 0x61, pressed: true })
+        .await
+        .expect("input forwarded after disabling");
+    match receiver.recv().await.expect("key command") {
+        VncCommand::Input(VncInputEvent::Key { keysym, pressed }) => {
+            assert_eq!((keysym, pressed), (0x61, true));
+        }
+        _ => panic!("expected Key"),
+    }
+
+    entry.close_requested.store(true, Ordering::Release);
+    let error = runtime
+        .set_read_only(&session_id, true)
+        .await
+        .expect_err("closed session rejects toggle");
+    assert!(error.contains("closed"), "{error}");
+}
+
+#[tokio::test]
+async fn read_only_toggle_without_an_engine_skips_release_all() {
+    let runtime = VncSessionRuntime::new();
+    let session_id = "vnc-read-only-idle".to_string();
+    let entry = Arc::new(test_session_entry());
+    runtime
+        .sessions
+        .write()
+        .await
+        .insert(session_id.clone(), entry.clone());
+
+    let response = runtime
+        .set_read_only(&session_id, true)
+        .await
+        .expect("toggle without engine");
+    assert_eq!(response["readOnly"], true);
+    assert!(entry.read_only.load(Ordering::Acquire));
+
+    let listed = runtime.list().await;
+    let sessions = listed["sessions"].as_array().expect("sessions");
+    assert_eq!(sessions[0]["readOnly"], true);
 }
 
 #[test]

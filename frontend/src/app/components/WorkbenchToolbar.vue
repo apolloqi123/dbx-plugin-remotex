@@ -137,6 +137,7 @@ const props = defineProps<{
   vncAutoFit: boolean;
   vncResizeSupported: boolean | null;
   vncDesktopSize: { width: number; height: number } | null;
+  vncReadOnly: boolean;
   // 传输弹层单实例（工具条内）
   transferList: TransferTask[];
   transferHistory: TransferHistoryEntry[];
@@ -358,6 +359,7 @@ const { dragKey, toolbarActionsEl, visibleToolbarKeys, onItemPointerDown, onTool
         :vnc-auto-fit="vncAutoFit"
         :vnc-resize-supported="vncResizeSupported"
         :vnc-desktop-size="vncDesktopSize"
+        :vnc-read-only="vncReadOnly"
         :actions="actions"
       />
       <!-- —— SSH/本地工具条图标统一走可拖动排序列表；分组分隔线按当前顺序动态穿插。 -->

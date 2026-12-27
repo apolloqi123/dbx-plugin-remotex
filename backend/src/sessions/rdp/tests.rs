@@ -13,7 +13,7 @@ use ironrdp::pdu::input::fast_path::{
 use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 mod compression;
@@ -1000,6 +1000,7 @@ async fn start_rejects_oversized_wire_identities() {
         domain,
         width: None,
         height: None,
+        scale_factor: None,
         use_nla: None,
         autologon: None,
         certificate_policy: None,
@@ -1063,6 +1064,7 @@ fn test_session_entry(
         password: None,
         width: AtomicU16::new(1280),
         height: AtomicU16::new(800),
+        scale_factor: AtomicU32::new(100),
         use_nla: true,
         autologon: true,
         cert_policy: CertPolicy::Prompt,
@@ -1093,6 +1095,7 @@ fn idempotent_start_request(workbench_id: &str, host: &str) -> RdpStartRequest {
         domain: None,
         width: None,
         height: None,
+        scale_factor: None,
         use_nla: None,
         autologon: None,
         certificate_policy: None,

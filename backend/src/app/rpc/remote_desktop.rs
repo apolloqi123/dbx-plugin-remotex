@@ -178,6 +178,13 @@ impl Plugin {
                 ))
             }
 
+            // 只读（仅查看）模式开关：后端边界丢弃输入（ReleaseAll 除外）。
+            "vnc/set-read-only" => {
+                let request: crate::sessions::vnc::VncSetReadOnlyRequest = parse(params)?;
+                self.runtime
+                    .block_on(self.vnc.set_read_only(&request.session_id, request.read_only))
+            }
+
             // 手动重连：generation 计数防串话，保留帧缓冲做整幅重绘。
             "vnc/reconnect" => {
                 let session_id = required_string(&params, "sessionId")?;
@@ -297,6 +304,7 @@ impl Plugin {
                     &request.session_id,
                     request.width,
                     request.height,
+                    request.scale_factor,
                 ))
             }
 

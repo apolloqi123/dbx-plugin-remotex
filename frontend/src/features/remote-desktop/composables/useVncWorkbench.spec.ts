@@ -28,6 +28,7 @@ describe("useVncWorkbench", () => {
       host: "10.0.0.7",
       port: 5901,
       scaleMode,
+      readOnly: false,
     });
   });
 
@@ -44,6 +45,7 @@ describe("useVncWorkbench", () => {
       host: "10.0.0.7",
       port: 5900,
       scaleMode: "fit",
+      readOnly: false,
     });
   });
 
@@ -60,6 +62,7 @@ describe("useVncWorkbench", () => {
       port: 5900,
       username: "111",
       scaleMode: "fit",
+      readOnly: false,
     });
   });
 

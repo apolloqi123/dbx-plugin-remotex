@@ -63,6 +63,8 @@ export function useVncSession(options: {
   const vncState = ref<VncSessionPhase>("idle");
   const vncError = ref("");
   const vncScaleMode = ref<VncConnectOptions["scaleMode"]>("fit");
+  /** View-only mode (mirrors backend read-only flag): surface drops input. */
+  const vncReadOnly = ref(false);
   const vncSurface = ref<VncSurfaceHandle | null>(null);
   /** 最近一次连接参数：仅存活于本次 webview 内存，用于退出覆盖层的重连。 */
   const lastVncOptions = ref<VncConnectOptions | null>(null);
@@ -394,7 +396,7 @@ export function useVncSession(options: {
     // 同一终端视图互斥：残留的 closed 会话先清场再开新连接。
     if (vncSession.value && vncState.value !== "closed") await closeVncSession();
     try {
-      const info = await rpc<{ sessionId?: string; needsCredentials?: boolean; host: string; port: number }>("vnc/start", {
+      const info = await rpc<{ sessionId?: string; needsCredentials?: boolean; host: string; port: number; readOnly?: boolean }>("vnc/start", {
         connectionId: connectionId.value || undefined,
         workbenchId: workbenchId.value,
         host: connectOptions.host,
@@ -402,6 +404,7 @@ export function useVncSession(options: {
         runtimeHost: runtimeEndpoint.value.host || connectOptions.host,
         runtimePort: runtimeEndpoint.value.port || connectOptions.port,
         scaleMode: connectOptions.scaleMode,
+        readOnly: connectOptions.readOnly === true,
         batchFrames: true,
         acceptNeedsCredentials: true,
         ...(connectOptions.username ? { username: connectOptions.username } : {}),
@@ -420,7 +423,8 @@ export function useVncSession(options: {
       }
       vncSession.value = { sessionId: info.sessionId, host: info.host, port: info.port };
       vncScaleMode.value = connectOptions.scaleMode;
-      lastVncOptions.value = { ...connectOptions };
+      vncReadOnly.value = typeof info.readOnly === "boolean" ? info.readOnly : connectOptions.readOnly === true;
+      lastVncOptions.value = { ...connectOptions, readOnly: vncReadOnly.value };
       vncState.value = "connecting";
       vncError.value = "";
       vncDesktopSize.value = null;
@@ -449,6 +453,7 @@ export function useVncSession(options: {
     vncSession.value = null;
     vncState.value = "idle";
     vncError.value = "";
+    vncReadOnly.value = false;
     lastVncOptions.value = null;
     vncDesktopSize.value = null;
     vncAutoFit.value = true;
@@ -520,14 +525,32 @@ export function useVncSession(options: {
     if (vncState.value !== "running") vncState.value = "running";
   }
 
+  /** View-only toggle: optimistic flip, rolls back on RPC failure. */
+  async function toggleVncReadOnly() {
+    const sessionId = vncSession.value?.sessionId;
+    if (!sessionId) return;
+    const previous = vncReadOnly.value;
+    const next = !previous;
+    vncReadOnly.value = next;
+    try {
+      await rpc("vnc/set-read-only", { sessionId, readOnly: next });
+      lastVncOptions.value = { ...(lastVncOptions.value ?? {}), readOnly: next } as VncConnectOptions | null;
+      showNotice(t(next ? "vnc.readOnlyOn" : "vnc.readOnlyOff"));
+    } catch (cause) {
+      vncReadOnly.value = previous;
+      showError(cause, "terminal");
+    }
+  }
+
   /** 宿主恢复 tab 时接管活会话（vnc/list 命中）：画布重放当前桌面。 */
-  async function reattachVncSession(session: { sessionId: string; host?: string; port?: number }) {
+  async function reattachVncSession(session: { sessionId: string; host?: string; port?: number; readOnly?: boolean }) {
     vncClipboard.reset();
     vncResizeSupported.value = null;
     vncResizeUnsupportedNotified = false;
     vncManualResizePending = null;
     vncDesktopSize.value = null;
     vncDisplayWake.reset();
+    vncReadOnly.value = session.readOnly === true;
     vncSession.value = { sessionId: session.sessionId, host: session.host || "", port: session.port || 5900 };
     vncState.value = "running";
     await rpc("vnc/replay", { sessionId: session.sessionId, batchFrames: true });
@@ -538,6 +561,7 @@ export function useVncSession(options: {
   onScopeDispose(() => {
     vncSurface.value = null;
     lastVncOptions.value = null;
+    vncReadOnly.value = false;
     vncDisplayWake.stop();
     vncSession.value = null;
     vncClipboard.stop();
@@ -546,39 +570,17 @@ export function useVncSession(options: {
   });
 
   return {
-    vncSession,
-    vncDialogOpen,
-    vncState,
-    vncError,
-    vncScaleMode,
-    vncSurface,
-    isVncMode,
-    vncTarget,
-    markVncClosed,
-    startVncSession,
-    closeVncSession,
-    reconnectVncSession,
-    sendVncInput,
-    sendVncClipboard,
-    pasteVncClipboard,
-    receiveVncClipboard,
-    handleVncFrame,
-    reattachVncSession,
-    onVncSurfaceResize,
-    vncDesktopSize,
-    VNC_RESOLUTION_PRESETS,
-    vncAutoFit,
-    vncResizeSupported,
-    vncResizing,
-    vncCanResize,
-    vncResolutionOpen,
-    vncCustomWidth,
-    vncCustomHeight,
-    vncResolutionLabel,
-    isVncResolutionActive,
-    applyVncResolution,
-    applyVncCustomResolution,
-    enableVncAutoFit,
-    handleVncResizeResult,
+    vncSession, vncDialogOpen, vncState,
+    vncError, vncScaleMode, vncReadOnly,
+    toggleVncReadOnly, vncSurface, isVncMode,
+    vncTarget, markVncClosed, startVncSession,
+    closeVncSession, reconnectVncSession, sendVncInput,
+    sendVncClipboard, pasteVncClipboard, receiveVncClipboard,
+    handleVncFrame, reattachVncSession, onVncSurfaceResize,
+    vncDesktopSize, VNC_RESOLUTION_PRESETS, vncAutoFit,
+    vncResizeSupported, vncResizing, vncCanResize,
+    vncResolutionOpen, vncCustomWidth, vncCustomHeight,
+    vncResolutionLabel, isVncResolutionActive, applyVncResolution,
+    applyVncCustomResolution, enableVncAutoFit, handleVncResizeResult,
   };
 }

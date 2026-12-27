@@ -267,7 +267,7 @@ export function installWorkbenchSessionIo(deps: Deps) {
   // VNC 会话生命周期与输入/帧入口：收口在 composables/useVncSession
   // （vncSession/vncState/vncSurface 等模板共享态由组合式函数持有并解构透出）。
   const {
-    vncSession, vncDialogOpen, vncState, vncError, vncScaleMode, vncSurface,
+    vncSession, vncDialogOpen, vncState, vncError, vncScaleMode, vncReadOnly, toggleVncReadOnly, vncSurface,
     isVncMode, vncTarget,
     markVncClosed, startVncSession, closeVncSession, reconnectVncSession, sendVncInput, sendVncClipboard, pasteVncClipboard, receiveVncClipboard,
     handleVncFrame, reattachVncSession, onVncSurfaceResize,
@@ -505,7 +505,7 @@ export function installWorkbenchSessionIo(deps: Deps) {
     rdpClipboardEnabled, rdpClipboardStatus, rdpFileBusy, rdpFileProgress, rdpRemoteFiles, rdpArchiveReady, rdpRemoteReady, rdpNativeFileClipboard, rdpServerFileClipboard, rdpServerFileClipboardKnown, rdpFileError,
     rdpWriteRemoteClipboard, rdpTypeAsKeystrokes, RDP_RESOLUTION_PRESETS, rdpResolutionOpen, rdpCustomWidth, rdpCustomHeight, rdpResizing, rdpDesktopSize,
     rdpPersistedSize, rdpAutoFit, enableRdpAutoFit, onRdpSurfaceResize, rdpResolutionLabel, isRdpResolutionActive, rdpWindowProportionPreset, applyRdpResolution, applyRdpCustomResolution, routeRdpConnection, connectViaRdpDialog,
-    startRdpFromConnection, rdpClosedTitle, rdpDialogSeed, vncSession, vncDialogOpen, vncState, vncError, vncScaleMode, vncSurface,
+    startRdpFromConnection, rdpClosedTitle, rdpDialogSeed, vncSession, vncDialogOpen, vncState, vncError, vncScaleMode, vncReadOnly, toggleVncReadOnly, vncSurface,
     isVncMode, isVncConnection, vncTarget, markVncClosed, startVncSession, closeVncSession, reconnectVncSession, sendVncInput, sendVncClipboard, pasteVncClipboard, receiveVncClipboard, handleVncFrame,
     reattachVncSession, onVncSurfaceResize, vncDesktopSize, VNC_RESOLUTION_PRESETS, vncAutoFit, vncResizing, vncCanResize, vncResolutionOpen,
     vncCustomWidth, vncCustomHeight, vncResolutionLabel, isVncResolutionActive, applyVncResolution,

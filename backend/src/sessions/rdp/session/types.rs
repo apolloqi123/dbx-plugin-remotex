@@ -35,6 +35,7 @@ pub(crate) enum RdpCommand {
     Resize {
         width: u16,
         height: u16,
+        scale_factor: u32,
     },
     /// The staged clipboard text was updated; advertise it to the remote.
     ClipboardAdvertise,
@@ -69,6 +70,9 @@ pub(crate) struct RdpSessionEntry {
     /// failure) re-dials with the size the user is already looking at.
     pub(crate) width: AtomicU16,
     pub(crate) height: AtomicU16,
+    /// TS_UD_CS_CORE DesktopScaleFactor (100..=500); read at every generation's
+    /// config build, updated by `rdp/resize`.
+    pub(crate) scale_factor: AtomicU32,
     pub(crate) use_nla: bool,
     /// 服务端自动登录（INFO_AUTOLOGON）。false = 在 Windows 登录界面手动输入，
     /// 用于绕过「卡在请稍等」的服务端会话/配置文件问题。

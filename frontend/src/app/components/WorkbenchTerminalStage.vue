@@ -41,7 +41,7 @@ const {
   ghostAnchor, ghostKeycapMenuOpen, ghostMatch, ghostTabAccept, gutterPaneStyle,
   gutterPaneVisible, gutterRows, gutterVisible, gutterWidth, handleHistoryPanelPanelKey,
   handleTerminalMiddleClick, historyPanelActiveIndex, historyPanelAnchor, historyPanelEntries, historyPanelFocusSearch,
-  historyPanelOpen, historyPanelQuery, ignoreSuggestion, inactiveWaiting, interruptAgentRun,
+  historyPanelOpen, historyPanelQuery, homeMode, ignoreSuggestion, inactiveWaiting, interruptAgentRun,
   isLocalMode, isRdpConnection, isRdpMode, isSerialMode, isTelnetMode,
   isVncConnection, isVncMode, localCanSave, localExitCode, localShellRestored, localState,
   localUiMode, locale, onReplaySeek, openReplay, panelSurface,
@@ -66,7 +66,7 @@ const {
   terminalErrorDetail, terminalErrorFriendly, terminalState, terminalTransferBusy, toggleRecording,
   toggleRecordings, toggleReplayPlay, trzszBusy, trzszFileCount, trzszFileIndex,
   trzszOverlayVisible, trzszPercent, trzszPhase, trzszSpeed, trzszStatusLabel,
-  updateHistoryPanelFilter, vncError, vncScaleMode, vncState, vncSurface,
+  updateHistoryPanelFilter, vncError, vncReadOnly, vncScaleMode, vncState, vncSurface,
   wallpaperActive, wallpaperDataUrl, wallpaperOpacity, zmodemBusy, zmodemFileCount,
   zmodemFileIndex, zmodemPercent, zmodemSpeed, zmodemState, zmodemStatusLabel,
 } = props.bindings;
@@ -74,6 +74,7 @@ const {
 const showConnectionCard = computed(() =>
   shouldShowConnectionCard({
     panelSurface: panelSurface.value,
+    homeMode: homeMode.value,
     terminalState: terminalState.value,
     isLocalMode: isLocalMode.value,
     localShellRestored: localShellRestored.value,
@@ -136,7 +137,7 @@ const showConnectionCard = computed(() =>
         <!-- VNC 画布（nyaterm-parity P2 2d）：盖在 xterm 之上（z-index 2），
              帧从 vnc/frame/{id} 二进制通道进入；键盘/鼠标由画布采集后经
              keysym 映射发 vnc/input。连接态/退出覆盖层沿用 terminal-overlay。 -->
-        <VncSurface v-if="isVncMode" ref="vncSurface" class="vnc-surface" :scale-mode="vncScaleMode" @input="sendVncInput" @clipboard-out="pasteVncClipboard" @paste-request="pasteVncWithFileClipboard" @copy-request="probeVncRemoteClipboard" @container-resize="onVncSurfaceResize" />
+        <VncSurface v-if="isVncMode" ref="vncSurface" class="vnc-surface" :scale-mode="vncScaleMode" :read-only="vncReadOnly" :read-only-label="t('vnc.readOnlyBadge')" @input="sendVncInput" @clipboard-out="pasteVncClipboard" @paste-request="pasteVncWithFileClipboard" @copy-request="probeVncRemoteClipboard" @container-resize="onVncSurfaceResize" />
         <!-- RDP 画布（nyaterm-parity P3-4）：盖在 xterm 之上（z-index 2），帧从
              rdp/frame/{id} 二进制通道进入（与 vnc/frame 同一 44 字节 patch 头）；
              键盘经扫描码映射、鼠标/滚轮原样映射发 rdp/input，服务端光标形状

@@ -124,6 +124,7 @@ export function useRdpSession(options: {
         username: options.username,
         width: options.width,
         height: options.height,
+        scaleFactor: options.scaleFactor ?? 100,
         certificatePolicy: options.certificatePolicy,
         clipboard: options.clipboard,
         // 交互式登录：关掉自动登录，并让 sidecar 不再走 CredSSP 预认证——两者

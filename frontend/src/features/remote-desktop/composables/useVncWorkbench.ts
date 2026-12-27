@@ -42,6 +42,7 @@ async function startVncFromConnection(): Promise<boolean> {
     port: conn.port && conn.port > 0 ? conn.port : 5900,
     ...(username ? { username } : {}),
     scaleMode: mode === "cover" || mode === "stretch" || mode === "actual" ? mode : "fit",
+    readOnly: last.readOnly === true,
   });
 }
 

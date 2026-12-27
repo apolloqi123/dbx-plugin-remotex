@@ -62,6 +62,7 @@ import terminalTabs from "./messages/supplemental/terminalTabs";
 import editorFind from "./messages/supplemental/editorFind";
 import editSave from "./messages/supplemental/editSave";
 import forwarding from "./messages/supplemental/forwarding";
+import home from "./messages/supplemental/home";
 
 export type WorkbenchLocale = "en" | "es" | "it" | "ja" | "pt-BR" | "zh-CN" | "zh-TW";
 
@@ -138,6 +139,7 @@ terminalTabs,
 editorFind,
 editSave,
 forwarding,
+home,
 ];
 for (const table of supplementalTables) {
   for (const locale of Object.keys(table)) {

@@ -11,7 +11,8 @@ use super::file_clipboard::{is_plugin_temp_path, FileClipboardStage, CLIPBOARD_F
 use super::frame::{compress_frame, RdpFrameState};
 use super::input::send_wire_input;
 use super::limits::{
-    validate_clipboard_text, validate_desktop_size, MAX_DESKTOP_HEIGHT, MAX_DESKTOP_WIDTH,
+    validate_clipboard_text, validate_desktop_scale_factor, validate_desktop_size,
+    MAX_DESKTOP_HEIGHT, MAX_DESKTOP_WIDTH,
 };
 use super::security::{resolve_security, CertPolicy};
 use super::wire::{
@@ -37,7 +38,7 @@ use ironrdp::pdu::rdp::capability_sets::MajorPlatformType;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::mpsc;

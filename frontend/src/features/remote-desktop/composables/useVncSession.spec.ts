@@ -151,6 +151,7 @@ describe("useVncSession state machine", () => {
       runtimeHost: "runtime.local",
       runtimePort: 5901,
       scaleMode: "stretch",
+      readOnly: false,
       batchFrames: true,
       acceptNeedsCredentials: true,
       username: "111",
@@ -219,6 +220,7 @@ describe("useVncSession state machine", () => {
       runtimeHost: "10.0.0.7",
       runtimePort: 5900,
       scaleMode: "fit",
+      readOnly: false,
       batchFrames: true,
       acceptNeedsCredentials: true,
     });
@@ -1008,6 +1010,73 @@ describe("useVncSession frames, reattach and input", () => {
     api.sendVncClipboard("hello");
     expect(invoke).not.toHaveBeenCalled();
     expect(showNotice).not.toHaveBeenCalled();
+    scope.stop();
+  });
+
+  it("connect sends readOnly and mirrors the backend flag", async () => {
+    const { api, invoke, scope } = createHarness();
+    invoke.mockResolvedValueOnce({ ...startResult(), readOnly: true });
+    await api.startVncSession(connectOptions({ readOnly: true }));
+    expect(invoke).toHaveBeenCalledWith("vnc/start", expect.objectContaining({ readOnly: true }));
+    expect(api.vncReadOnly.value).toBe(true);
+
+    invoke.mockResolvedValueOnce(startResult());
+    await api.startVncSession(connectOptions());
+    expect(invoke).toHaveBeenLastCalledWith("vnc/start", expect.objectContaining({ readOnly: false }));
+    expect(api.vncReadOnly.value).toBe(false);
+    scope.stop();
+  });
+
+  it("toggleVncReadOnly calls vnc/set-read-only and reports the new state", async () => {
+    const { api, invoke, showNotice, showError, scope } = createHarness();
+    invoke.mockResolvedValueOnce(startResult());
+    await api.startVncSession(connectOptions());
+    invoke.mockResolvedValueOnce({ sessionId: "vnc-1", readOnly: true });
+
+    await api.toggleVncReadOnly();
+    expect(invoke).toHaveBeenLastCalledWith("vnc/set-read-only", { sessionId: "vnc-1", readOnly: true });
+    expect(api.vncReadOnly.value).toBe(true);
+    expect(showNotice).toHaveBeenCalledWith("vnc.readOnlyOn");
+
+    invoke.mockResolvedValueOnce({ sessionId: "vnc-1", readOnly: false });
+    await api.toggleVncReadOnly();
+    expect(invoke).toHaveBeenLastCalledWith("vnc/set-read-only", { sessionId: "vnc-1", readOnly: false });
+    expect(api.vncReadOnly.value).toBe(false);
+    expect(showNotice).toHaveBeenLastCalledWith("vnc.readOnlyOff");
+    expect(showError).not.toHaveBeenCalled();
+    scope.stop();
+  });
+
+  it("toggleVncReadOnly rolls back and reports the error when the RPC fails", async () => {
+    const { api, invoke, showError, scope } = createHarness();
+    invoke.mockResolvedValueOnce(startResult());
+    await api.startVncSession(connectOptions());
+    const cause = new Error("boom");
+    invoke.mockRejectedValueOnce(cause);
+
+    await api.toggleVncReadOnly();
+    expect(api.vncReadOnly.value).toBe(false);
+    expect(showError).toHaveBeenCalledWith(cause, "terminal");
+    scope.stop();
+  });
+
+  it("toggleVncReadOnly without a session is a no-op", async () => {
+    const { api, invoke, scope } = createHarness();
+    await api.toggleVncReadOnly();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(api.vncReadOnly.value).toBe(false);
+    scope.stop();
+  });
+
+  it("reattach restores and close resets the view-only flag", async () => {
+    const { api, invoke, scope } = createHarness();
+    invoke.mockResolvedValueOnce(undefined);
+    await api.reattachVncSession({ sessionId: "vnc-live", readOnly: true });
+    expect(api.vncReadOnly.value).toBe(true);
+
+    invoke.mockResolvedValueOnce({ success: true });
+    await api.closeVncSession();
+    expect(api.vncReadOnly.value).toBe(false);
     scope.stop();
   });
 });

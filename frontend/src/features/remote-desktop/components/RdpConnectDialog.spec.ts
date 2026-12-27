@@ -93,4 +93,36 @@ describe("RdpConnectDialog", () => {
     expect(wrapper.emitted("connect")![0]![0]).toMatchObject({ interactiveLogon: true });
     wrapper.unmount();
   });
+
+  it("seeds and emits the desktop scale factor", async () => {
+    const wrapper = mount(RdpConnectDialog, {
+      props: { locale: "zh-CN", open: false, seed: { ...seed, scaleFactor: 150 } },
+      attachTo: document.body,
+    });
+    await wrapper.setProps({ open: true });
+    await wrapper.vm.$nextTick();
+    const select = byTestId<HTMLSelectElement>("rdp-scale-factor");
+    expect(select.value).toBe("150");
+    select.value = "175";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await wrapper.vm.$nextTick();
+    connectButton().click();
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted("connect")![0]![0]).toMatchObject({ scaleFactor: 175 });
+    wrapper.unmount();
+  });
+
+  it("falls back to 100% for an out-of-range scale factor", async () => {
+    const wrapper = mount(RdpConnectDialog, {
+      props: { locale: "zh-CN", open: false, seed: { ...seed, scaleFactor: 9999 } },
+      attachTo: document.body,
+    });
+    await wrapper.setProps({ open: true });
+    await wrapper.vm.$nextTick();
+    expect(byTestId<HTMLSelectElement>("rdp-scale-factor").value).toBe("100");
+    connectButton().click();
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted("connect")![0]![0]).toMatchObject({ scaleFactor: 100 });
+    wrapper.unmount();
+  });
 });

@@ -18,6 +18,8 @@ export interface RdpConnectOptions {
   domain?: string;
   width: number;
   height: number;
+  /** TS_UD_CS_CORE DesktopScaleFactor (100 = 1:1, 100..=500). */
+  scaleFactor?: number;
   certificatePolicy: "prompt" | "strict" | "accept-temporarily";
   clipboard: boolean;
   scaleMode: "fit" | "stretch" | "actual";
@@ -49,6 +51,7 @@ const form = reactive({
   certificatePolicy: "prompt" as RdpConnectOptions["certificatePolicy"],
   clipboard: true,
   scaleMode: "fit" as RdpConnectOptions["scaleMode"],
+  scaleFactor: "100",
   interactiveLogon: false,
 });
 
@@ -67,6 +70,14 @@ for (const [key, value] of Object.entries(loadLastConnectParams<RdpConnectOption
     form.scaleMode = value;
   }
 }
+// DesktopScaleFactor choices offered by the dialog (ironrdp accepts 100..=500).
+const RDP_SCALE_FACTOR_OPTIONS = [100, 125, 150, 175, 200] as const;
+function normalizeScaleFactor(value: number): number {
+  return RDP_SCALE_FACTOR_OPTIONS.includes(value as (typeof RDP_SCALE_FACTOR_OPTIONS)[number]) ? value : 100;
+}
+if (!RDP_SCALE_FACTOR_OPTIONS.includes(Number(form.scaleFactor) as (typeof RDP_SCALE_FACTOR_OPTIONS)[number])) {
+  form.scaleFactor = "100";
+}
 function persistLastRdpForm() {
   persistLastConnectParams(RDP_LAST_KEY, {
     host: form.host,
@@ -74,6 +85,7 @@ function persistLastRdpForm() {
     domain: form.domain,
     width: form.width,
     height: form.height,
+    scaleFactor: form.scaleFactor,
     certificatePolicy: form.certificatePolicy,
     clipboard: form.clipboard,
     scaleMode: form.scaleMode,
@@ -110,6 +122,7 @@ watch(
     form.domain = seed.domain ?? "";
     form.width = String(seed.width);
     form.height = String(seed.height);
+    form.scaleFactor = String(normalizeScaleFactor(seed.scaleFactor ?? 100));
     form.certificatePolicy = seed.certificatePolicy;
     form.clipboard = seed.clipboard;
     form.scaleMode = seed.scaleMode;
@@ -157,6 +170,7 @@ function submit() {
     ...(form.domain.trim() ? { domain: form.domain.trim() } : {}),
     width,
     height,
+    scaleFactor: normalizeScaleFactor(Number(form.scaleFactor)),
     certificatePolicy: form.certificatePolicy,
     clipboard: form.clipboard,
     scaleMode: form.scaleMode,
@@ -217,6 +231,12 @@ function submit() {
             <option value="fit">{{ t("rdp.scaleMode.fit") }}</option>
             <option value="stretch">{{ t("rdp.scaleMode.stretch") }}</option>
             <option value="actual">{{ t("rdp.scaleMode.actual") }}</option>
+          </select>
+        </label>
+        <label class="settings-field" :title="t('rdp.scaleFactorHint')">
+          <span>{{ t("rdp.scaleFactor") }}</span>
+          <select v-model="form.scaleFactor" data-testid="rdp-scale-factor">
+            <option v-for="factor in RDP_SCALE_FACTOR_OPTIONS" :key="factor" :value="String(factor)">{{ factor }}%</option>
           </select>
         </label>
       </div>

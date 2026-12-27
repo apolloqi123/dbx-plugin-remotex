@@ -29,6 +29,7 @@ export interface RdpStartResult {
   useNla: boolean;
   certificatePolicy: string;
   clipboard: boolean;
+  scaleFactor: number;
   reconnectAttempts: number;
 }
 
@@ -39,6 +40,7 @@ export function createRdpFixture(deps: RdpFixtureDeps) {
 
   let desktopW = 320;
   let desktopH = 200;
+  let desktopScaleFactor = 100;
   let sessionId = "";
   // 帧序号全局单调（mock 偏差 7）：真实 sidecar 的 frame_sequence 跨代单调，
   // 前端按 `sequence <= lastSequence` 丢弃乱序补丁——mock 重连后归零会让画面
@@ -256,12 +258,17 @@ export function createRdpFixture(deps: RdpFixtureDeps) {
     const width = Number(input.width) || 1280;
     const height = Number(input.height) || 800;
     validateDesktopSize(width, height);
+    const scaleFactor = input.scaleFactor === undefined ? 100 : Number(input.scaleFactor);
+    if (!Number.isInteger(scaleFactor) || scaleFactor < 100 || scaleFactor > 500) {
+      throw new Error("rdp/start: scaleFactor must be between 100 and 500");
+    }
     const certificatePolicy = String(input.certificatePolicy || "prompt");
     if (!["prompt", "strict", "accept-temporarily"].includes(certificatePolicy)) {
       throw new Error("rdp/start: certificatePolicy must be prompt, strict or accept-temporarily");
     }
     desktopW = width;
     desktopH = height;
+    desktopScaleFactor = scaleFactor;
     close();
     sessionId = `visual-rdp-${Math.random().toString(36).slice(2, 8)}`;
     dial(sessionId);
@@ -272,6 +279,7 @@ export function createRdpFixture(deps: RdpFixtureDeps) {
       useNla: input.useNla !== false,
       certificatePolicy,
       clipboard: input.clipboard !== false,
+      scaleFactor,
       reconnectAttempts: Number(input.reconnectAttempts) || 5,
     };
   }
@@ -284,12 +292,19 @@ export function createRdpFixture(deps: RdpFixtureDeps) {
     const width = Number(input.width) || 1280;
     const height = Number(input.height) || 800;
     validateDesktopSize(width, height);
+    if (input.scaleFactor !== undefined) {
+      const nextScaleFactor = Number(input.scaleFactor);
+      if (!Number.isInteger(nextScaleFactor) || nextScaleFactor < 100 || nextScaleFactor > 500) {
+        throw new Error("rdp/resize: scaleFactor must be between 100 and 500");
+      }
+      desktopScaleFactor = nextScaleFactor;
+    }
     desktopW = width;
     desktopH = height;
     stopFrames();
     frameCount = 0;
     emitFrame();
-    return { sessionId: target, success: true, live: true };
+    return { sessionId: target, success: true, live: true, scaleFactor: desktopScaleFactor };
   }
 
   function reconnect(input: Record<string, unknown>) {
@@ -303,7 +318,7 @@ export function createRdpFixture(deps: RdpFixtureDeps) {
   function list() {
     return {
       sessions: sessionId
-        ? [{ sessionId, workbenchId: getWorkbenchId(), host: "rdp.demo.internal", port: 3389, username: "demo", hasPassword: true, useNla: true, certificatePolicy: "prompt", clipboard: true, createdAt: Math.floor(Date.now() / 1000) }]
+        ? [{ sessionId, workbenchId: getWorkbenchId(), host: "rdp.demo.internal", port: 3389, username: "demo", hasPassword: true, useNla: true, certificatePolicy: "prompt", clipboard: true, scaleFactor: desktopScaleFactor, createdAt: Math.floor(Date.now() / 1000) }]
         : [],
     };
   }

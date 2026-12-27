@@ -62,6 +62,7 @@ impl VncSessionRuntime {
             .reconnect_attempts
             .unwrap_or(DEFAULT_RECONNECT_ATTEMPTS)
             .min(MAX_RECONNECT_ATTEMPTS);
+        let read_only = request.read_only.unwrap_or(false);
         let session_id = uuid::Uuid::new_v4().to_string();
         let entry = Arc::new(VncSessionEntry {
             connection_id: request.connection_id.clone(),
@@ -73,6 +74,7 @@ impl VncSessionRuntime {
             password,
             username,
             batch_frames: std::sync::atomic::AtomicBool::new(batch_frames),
+            read_only: AtomicBool::new(read_only),
             credential_dir,
             scale_mode,
             reconnect_attempts,
@@ -94,6 +96,7 @@ impl VncSessionRuntime {
             "host": host,
             "port": port,
             "scaleMode": scale_mode.as_str(),
+            "readOnly": read_only,
             "reconnectAttempts": reconnect_attempts,
         }))
     }
@@ -110,6 +113,12 @@ impl VncSessionRuntime {
     /// Keyboard/pointer event forwarding (`vnc/input`, alias `vnc/write`).
     pub async fn input(&self, session_id: &str, event: VncInputEvent) -> Result<(), String> {
         let entry = self.session(session_id).await?;
+        // View-only: swallow input at the runtime boundary (defence in depth;
+        // the surface also drops it). `ReleaseAll` still passes so keys held
+        // when read-only was engaged cannot stick on the remote.
+        if entry.read_only.load(Ordering::Acquire) && !matches!(event, VncInputEvent::ReleaseAll) {
+            return Ok(());
+        }
         let sender = entry
             .command_sender
             .lock()
@@ -120,6 +129,26 @@ impl VncSessionRuntime {
             .send(VncCommand::Input(event))
             .await
             .map_err(|_| "VNC session is closed".to_string())
+    }
+
+    /// Toggle view-only mode (`vnc/set-read-only`) on a live session. Turning
+    /// it on best-effort releases any keys/buttons the remote still thinks
+    /// are held.
+    pub async fn set_read_only(&self, session_id: &str, read_only: bool) -> Result<Value, String> {
+        let entry = self.session(session_id).await?;
+        if entry.close_requested.load(Ordering::Acquire) {
+            return Err("VNC session is closed".to_string());
+        }
+        entry.read_only.store(read_only, Ordering::Release);
+        if read_only {
+            if let Some(sender) = entry.command_sender.lock().await.clone() {
+                let _ = sender.send(VncCommand::Input(VncInputEvent::ReleaseAll)).await;
+            }
+        }
+        Ok(json!({
+            "sessionId": session_id,
+            "readOnly": read_only,
+        }))
     }
 
     /// Live remote resize (`vnc/resize`): queues RFB SetDesktopSize for the
@@ -288,6 +317,7 @@ impl VncSessionRuntime {
                     "runtimePort": entry.runtime_port,
                     "hasPassword": entry.password.is_some(),
                     "scaleMode": entry.scale_mode.as_str(),
+                    "readOnly": entry.read_only.load(Ordering::Acquire),
                     "createdAt": entry.created_at_secs,
                 })
             })

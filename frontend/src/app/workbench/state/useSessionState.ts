@@ -43,6 +43,7 @@ interface ConnectionSummary {
   rdpDomain?: string;
   rdpWidth?: number;
   rdpHeight?: number;
+  rdpScaleFactor?: number;
   rdpCertificatePolicy?: "prompt" | "strict" | "accept-temporarily";
   rdpClipboard?: boolean;
   /** 不自动登录：停在 Windows 登录界面手动输入（绕过「请稍等」卡住）。 */
@@ -93,6 +94,11 @@ export function useSessionState(options: {
   const rdpClipboardChunks = new Map<string, { parts: string[]; received: number }>();
   const isRdpMode = computed(() => rdpSession.value !== null);
   const rdpTarget = computed(() => (rdpSession.value ? `${rdpSession.value.host}:${rdpSession.value.port}` : ""));
+  // No-session workbench home: set by bootstrap when the host opens a workbench
+  // tab without a connection (and not in local-terminal mode). Kept as a ref
+  // (not derived from connectionId) so the home page never flashes before the
+  // host context arrives during startup.
+  const homeMode = ref(false);
 
   const connectionId = computed(() => normalizeConnectionText(options.hostContext.value.connectionId));
   const restored = computed(() => options.hostContext.value.restored === true);
@@ -120,6 +126,7 @@ export function useSessionState(options: {
     // serial/rdp 连接配置（M32-B）：manifest select 存的是字符串值，逐项
     // 白名单归一，非法/缺失回落各 startXXXSession 的默认值。
     const resolution = typeof field("rdp_resolution") === "string" ? (field("rdp_resolution") as string).match(/^(\d{3,4})x(\d{3,4})$/) : null;
+    const scaleFactorRaw = Number(field("rdp_scale_factor"));
     const protocolRaw = typeof field("protocol") === "string" ? (field("protocol") as string) : undefined;
     return {
       name: normalizeConnectionText(raw.name),
@@ -138,6 +145,7 @@ export function useSessionState(options: {
       rdpDomain: normalizeConnectionText(field("rdp_domain")),
       rdpWidth: resolution ? Number(resolution[1]) : undefined,
       rdpHeight: resolution ? Number(resolution[2]) : undefined,
+      rdpScaleFactor: Number.isInteger(scaleFactorRaw) && scaleFactorRaw >= 100 && scaleFactorRaw <= 500 ? scaleFactorRaw : undefined,
       rdpCertificatePolicy: field("rdp_certificate_policy") === "strict"
         ? ("strict" as const)
         : field("rdp_certificate_policy") === "accept-temporarily"
@@ -191,6 +199,7 @@ export function useSessionState(options: {
     rdpClipboardChunks,
     isRdpMode,
     rdpTarget,
+    homeMode,
     connectionId,
     restored,
     runtimeEndpoint,

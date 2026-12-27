@@ -75,3 +75,29 @@ export function metaMapsToControl(
   if (!isMac) return false;
   return typeof event === "string" ? isMetaCode(event) : event.metaKey || isMetaCode(event.code);
 }
+
+/** Safari/Chrome finish an IME composition by dispatching the confirming
+ *  Enter *after* compositionend (with isComposing already false), so a short
+ *  grace window swallows that one Enter instead of sending it to the remote. */
+export const COMPOSITION_ENTER_GRACE_MS = 100;
+
+/** True while an IME (Chinese/Japanese/Korean) composition owns the keyboard.
+ *  Covers every browser's signal: explicit compositionstart state, the
+ *  `isComposing` flag, and Chrome/Safari's legacy keyCode 229. */
+export function isImeComposing(
+  event: Pick<KeyboardEvent, "isComposing" | "keyCode">,
+  composing: boolean,
+): boolean {
+  return composing || event.isComposing || event.keyCode === 229;
+}
+
+/** Enter that confirms an IME candidate just after compositionend. */
+export function isCompositionConfirmKey(
+  event: Pick<KeyboardEvent, "key" | "code">,
+  lastCompositionEndAt: number,
+  now: number,
+): boolean {
+  if (lastCompositionEndAt <= 0) return false;
+  if (event.key !== "Enter" && event.code !== "Enter" && event.code !== "NumpadEnter") return false;
+  return now - lastCompositionEndAt >= 0 && now - lastCompositionEndAt < COMPOSITION_ENTER_GRACE_MS;
+}

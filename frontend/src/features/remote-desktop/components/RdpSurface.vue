@@ -18,7 +18,15 @@ import {
   type RdpPointerEvent,
 } from "../lib/rdpFrame";
 import { decodeVncFramePatches } from "../lib/vncFrame";
-import { isLocalOnlyShortcut, isMacPlatform, isMetaCode, isPasteShortcut, metaMapsToControl } from "../lib/remoteKeyboard";
+import {
+  isCompositionConfirmKey,
+  isImeComposing,
+  isLocalOnlyShortcut,
+  isMacPlatform,
+  isMetaCode,
+  isPasteShortcut,
+  metaMapsToControl,
+} from "../lib/remoteKeyboard";
 import { cursorFromPointer } from "../lib/remoteCursor";
 
 interface Props {
@@ -358,7 +366,30 @@ function sendPasteShortcut() {
   if (syntheticControl) emitKeyUp(CONTROL_KEY.key, CONTROL_KEY.code);
 }
 
+// IME 组合态：组合期间按键只归输入法，compositionend 提交的文本走 unicode 通道。
+let imeComposing = false;
+let lastCompositionEndAt = 0;
+
+function onCompositionStart() {
+  imeComposing = true;
+}
+
+function onCompositionEnd(event: CompositionEvent) {
+  imeComposing = false;
+  lastCompositionEndAt = performance.now();
+  const text = event.data ?? "";
+  if (!text) return;
+  emit("input", { kind: "unicode", text });
+}
+
 function onKeyDown(event: KeyboardEvent) {
+  // 中文/日文/韩文输入法：组合中的候选键、确认键都不发往远端；
+  // 提交后的文本由 compositionend 统一发送。
+  if (isImeComposing(event, imeComposing)) return;
+  if (isCompositionConfirmKey(event, lastCompositionEndAt, performance.now())) {
+    event.preventDefault();
+    return;
+  }
   // Ctrl/Cmd+V：剪贴板共享开启时交给父组件同步（读取/写入失败也会补发 Ctrl+V，
   // 不会吞键）；关闭时按普通按键转发，让远端粘贴自己的剪贴板。
   if (isPasteShortcut(event) && props.clipboardEnabled !== false) {
@@ -393,6 +424,7 @@ function onKeyUp(event: KeyboardEvent) {
 
 function onBlur() {
   focused.value = false;
+  imeComposing = false;
   // 焦点丢失（切窗/切面板）发 release-all，避免远端粘键。
   pressedCodes.clear();
   emit("input", { kind: "release-all" });
@@ -433,6 +465,8 @@ onBeforeUnmount(() => {
       @wheel="onWheel"
       @keydown="onKeyDown"
       @keyup="onKeyUp"
+      @compositionstart="onCompositionStart"
+      @compositionend="onCompositionEnd"
       @focus="focused = true"
       @blur="onBlur"
       @paste="onPaste"

@@ -105,6 +105,18 @@ pub struct VncStartRequest {
     pub scale_mode: Option<String>,
     /// Automatic reconnects after transport failures (default 3, max 10).
     pub reconnect_attempts: Option<u32>,
+    /// View-only mode: the backend drops all input (keyboard/pointer/wheel)
+    /// while still streaming frames. Togglable live via `vnc/set-read-only`.
+    #[serde(default)]
+    pub read_only: Option<bool>,
+}
+
+/// `vnc/set-read-only` payload: toggle view-only mode on a live session.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VncSetReadOnlyRequest {
+    pub session_id: String,
+    pub read_only: bool,
 }
 
 /// `vnc/input` payload. The frontend maps DOM events to X keysyms
@@ -275,6 +287,9 @@ pub(crate) struct VncSessionEntry {
     /// Whether the frontend advertises batch-frame support (format=3). Old
     /// webviews omit it; the worker then publishes single-patch frames.
     pub(crate) batch_frames: std::sync::atomic::AtomicBool,
+    /// View-only mode (mirrors `VncStartRequest::read_only`): when set,
+    /// `input` drops every event except `ReleaseAll`.
+    pub(crate) read_only: AtomicBool,
     /// Plugin data dir for the encrypted credential vault; `None` disables
     /// "remember password" (tests / data-dir unavailable).
     pub(crate) credential_dir: Option<std::path::PathBuf>,

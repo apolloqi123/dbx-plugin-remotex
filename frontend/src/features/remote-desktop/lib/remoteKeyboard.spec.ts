@@ -58,4 +58,19 @@ describe("remote desktop keyboard policy", () => {
     expect(isMetaCode("MetaRight")).toBe(true);
     expect(isMetaCode("ControlLeft")).toBe(false);
   });
+
+  it("detects IME composition and the confirmation Enter right after compositionend", async () => {
+    const mod = await import("./remoteKeyboard");
+    expect(mod.isImeComposing({ isComposing: true, keyCode: 0 }, false)).toBe(true);
+    expect(mod.isImeComposing({ isComposing: false, keyCode: 229 }, false)).toBe(true);
+    expect(mod.isImeComposing({ isComposing: false, keyCode: 229 }, true)).toBe(true);
+    expect(mod.isImeComposing({ isComposing: false, keyCode: 13 }, false)).toBe(false);
+
+    expect(mod.isCompositionConfirmKey({ key: "Enter", code: "Enter" }, 0, 1000)).toBe(false);
+    expect(mod.isCompositionConfirmKey({ key: "Enter", code: "Enter" }, 1000, 1050)).toBe(true);
+    expect(mod.isCompositionConfirmKey({ key: "Enter", code: "NumpadEnter" }, 1000, 1099)).toBe(true);
+    expect(mod.isCompositionConfirmKey({ key: "Enter", code: "Enter" }, 1000, 1000 + mod.COMPOSITION_ENTER_GRACE_MS)).toBe(false);
+    expect(mod.isCompositionConfirmKey({ key: "a", code: "KeyA" }, 1000, 1010)).toBe(false);
+    expect(mod.isCompositionConfirmKey({ key: "Enter", code: "Enter" }, 1000, 900)).toBe(false);
+  });
 });

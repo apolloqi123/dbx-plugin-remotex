@@ -56,6 +56,8 @@ impl RdpSessionRuntime {
         let width = request.width.unwrap_or(1280);
         let height = request.height.unwrap_or(800);
         validate_desktop_size(width, height)?;
+        let scale_factor = crate::sessions::rdp::wire::resolve_scale_factor(request.scale_factor);
+        validate_desktop_scale_factor(scale_factor)?;
         let mut security = {
             let prefs = crate::core::preferences::load_preferences(data_dir);
             resolve_security(
@@ -93,6 +95,7 @@ impl RdpSessionRuntime {
             password,
             width: AtomicU16::new(width),
             height: AtomicU16::new(height),
+            scale_factor: AtomicU32::new(scale_factor),
             use_nla: security.use_nla,
             autologon: crate::sessions::rdp::wire::resolve_autologon(request.autologon),
             cert_policy: security.certificate_policy,
@@ -151,6 +154,7 @@ impl RdpSessionRuntime {
                     "useNla": existing.use_nla,
                     "certificatePolicy": existing.cert_policy.as_str(),
                     "clipboard": existing.clipboard_enabled,
+                    "scaleFactor": existing.scale_factor.load(Ordering::Acquire),
                     "reconnectAttempts": existing.reconnect_attempts,
                 }));
             }
@@ -164,6 +168,7 @@ impl RdpSessionRuntime {
             "useNla": security.use_nla,
             "certificatePolicy": security.certificate_policy.as_str(),
             "clipboard": clipboard_enabled,
+            "scaleFactor": scale_factor,
             "reconnectAttempts": reconnect_attempts,
         }))
     }
@@ -212,22 +217,36 @@ impl RdpSessionRuntime {
     ///
     /// When no engine is attached (dialling exhausted/backing off), only the
     /// stored size is retargeted; the next generation dials with it.
-    pub async fn resize(&self, session_id: &str, width: u16, height: u16) -> Result<Value, String> {
+    pub async fn resize(
+        &self,
+        session_id: &str,
+        width: u16,
+        height: u16,
+        scale_factor: Option<u32>,
+    ) -> Result<Value, String> {
         validate_desktop_size(width, height)?;
+        if let Some(scale_factor) = scale_factor {
+            validate_desktop_scale_factor(scale_factor)?;
+        }
         let entry = self.session(session_id).await?;
         if entry.close_requested.load(Ordering::Acquire) {
             return Err("RDP session is closed".to_string());
         }
+        let previous_scale_factor = entry.scale_factor.load(Ordering::Acquire);
+        let next_scale_factor = scale_factor.unwrap_or(previous_scale_factor);
         let previous = (
             entry.width.load(Ordering::Acquire),
             entry.height.load(Ordering::Acquire),
         );
-        if previous != (width, height) {
+        if previous != (width, height) || previous_scale_factor != next_scale_factor {
             crate::platform::diagnostics::log_rdp_debug(format!(
-                "rdp/resize id={session_id}: {previous:?} -> ({width}, {height}) live"
+                "rdp/resize id={session_id}: {previous:?}@{previous_scale_factor} -> ({width}, {height})@{next_scale_factor} live"
             ));
             entry.width.store(width, Ordering::Release);
             entry.height.store(height, Ordering::Release);
+            entry
+                .scale_factor
+                .store(next_scale_factor, Ordering::Release);
         }
         let sender = entry.command_sender.lock().await.clone();
         let Some(sender) = sender else {
@@ -235,18 +254,24 @@ impl RdpSessionRuntime {
                 "sessionId": session_id,
                 "success": true,
                 "live": false,
+                "scaleFactor": next_scale_factor,
             }));
         };
         // A closed command channel belongs to a worker that is already
         // tearing down; the stored size is enough for the next generation.
         let live = sender
-            .send(RdpCommand::Resize { width, height })
+            .send(RdpCommand::Resize {
+                width,
+                height,
+                scale_factor: next_scale_factor,
+            })
             .await
             .is_ok();
         Ok(json!({
             "sessionId": session_id,
             "success": true,
             "live": live,
+            "scaleFactor": next_scale_factor,
         }))
     }
 
@@ -359,6 +384,7 @@ impl RdpSessionRuntime {
                     "useNla": entry.use_nla,
                     "certificatePolicy": entry.cert_policy.as_str(),
                     "clipboard": entry.clipboard_enabled,
+                    "scaleFactor": entry.scale_factor.load(Ordering::Acquire),
                     "createdAt": entry.created_at_secs,
                 })
             })

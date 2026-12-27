@@ -14,7 +14,7 @@ const SESSIONS_KEYS = [
   "connectionAuthMethod", "connectionAuthMethodLabel", "connectionId", "connectionIdentity", "connectionInfoOpen",
   "connectionLatency", "connectionLatencyBusy", "connectionLatencyFailed", "connectionProtocol", "connectionReadOnly",
   "deleteRecording", "dismissRestoredLocalShell", "drainSerialFrames", "exportRecordingFromList",
-  "exportRecordingGif", "formatRecordedAt", "handleVncFrame", "isLocalMode", "isRdpConnection",
+  "exportRecordingGif", "formatRecordedAt", "handleVncFrame", "homeMode", "isLocalMode", "isRdpConnection",
   "isRdpMode", "isRdpResolutionActive", "isSerialMode", "isTelnetMode", "isVncConnection", "isVncMode",
   "loadRecordings", "refreshRecordings", "localExitCode", "localLastCwd", "localLastSequence", "localOpenConfirmOpen",
   "localPendingFrames", "localRecentCommands", "localReplayInFlight", "localReplayNoProgress", "localSession",
@@ -52,7 +52,7 @@ const SESSIONS_KEYS = [
   "vncDesktopSize", "VNC_RESOLUTION_PRESETS", "vncAutoFit", "vncResizing", "vncCanResize", "vncResizeSupported", "vncResolutionOpen",
   "vncCustomWidth", "vncCustomHeight", "vncResolutionLabel", "isVncResolutionActive", "toggleVncResolutionMenu",
   "applyVncResolution", "applyVncCustomResolution", "enableVncAutoFit", "handleVncResizeResult",
-  "receiveVncClipboard", "vncDialogOpen", "vncError", "vncScaleMode", "vncSession", "vncState",
+  "receiveVncClipboard", "vncDialogOpen", "vncError", "vncScaleMode", "vncReadOnly", "toggleVncReadOnly", "vncSession", "vncState",
   "vncSurface", "vncTarget", "writeTerminalOutput",
 ] as const;
 

@@ -2,6 +2,7 @@
 // 工作台外壳（T32）：/main 壳模板与模板专用绑定收口于此；状态与接线仍在
 // workbench/useWorkbench，App.vue 只保留根组件与生命周期挂载。
 import WorkbenchWorkspace from "./WorkbenchWorkspace.vue";
+import WorkbenchHome from "./WorkbenchHome.vue";
 import { computed, watch } from "vue";
 import FolderPickerDialog from "../../features/sftp/components/FolderPickerDialog.vue";
 import PortForwardDialog from "../../features/forwarding/components/PortForwardDialog.vue";
@@ -26,6 +27,7 @@ import { folderUploadPercent } from "../../features/sftp/lib/transfer/folderUplo
 import { formatBytes } from "../../shared/lib/format";
 import { transferPausable } from "../../features/transfers/lib/transferResume";
 import { workbenchBindings, type Workbench } from "../workbench/useWorkbench";
+import type { HomeConnection } from "../lib/homeConnections";
 
 const props = defineProps<{ wb: Workbench }>();
 
@@ -58,7 +60,7 @@ const {
   editorPrefsAdapter, externalEditBusy, fileBatchProgress, folderPickerTarget,
   folderUploadProgress, folderUploadSupported, formatDuration, formatModified, formatRecordedAt,
   forwardsMenuOpen, forwardsOpen, forwardsFocusForm, ghostTabAccept, gutterSettings,
-  highlightDisplayMode, highlightRules, highlightSaving, hostKeyPrompt, hostTerminalFontFamily,
+  highlightDisplayMode, highlightRules, highlightSaving, homeMode, hostKeyPrompt, hostTerminalFontFamily,
   hostTerminalTheme, importPanelOpen, importQuickCommands, isLocalMode, isRdpConnection,
   isRdpMode, isSerialMode, isTelnetMode, isVncConnection, isVncMode, jsonPreviewState,
   loadAuditEntries, localCanSave, localDownloadDir, localOpenConfirmOpen, localShellCwdPref,
@@ -88,7 +90,7 @@ const {
   session, sessionMenuOpen, sessionMenuShellOpen, sessionMenuShellPickOpen, sessionPillText,
   sessionStatus, setGhostEnabled, setGhostTabAccept, setHighlightDisplayMode, setHistoryPanelEnabled,
   setLocalShellPref, setPaneDirection, setPromptHintsEnabled, setWallpaperImage, setWebglEnabled,
-  settingsOpen, sftpError, sftpErrorKey, sftpErrorOpen,
+  openConnectionSurface, openLocalShellSurface, settingsOpen, sftpError, sftpErrorKey, sftpErrorOpen,
   sftpErrorRetry, sftpPaneOpen, sftpViewActive, showError,
   showNotice, spawnSessionCommand, spawnSessionDialogOpen, startSerialSession, startSerialUpload,
   startTelnetSession, startVncSession, suggestionPrefsAdapter, symlinkDialog, symlinkDraft,
@@ -101,7 +103,7 @@ const {
   transferSpeeds, updateActionLinksSettings, updateAiSettings, updateCtxSearchEngines, updateGutterSettings,
   updateTerminalAppearance, updateTerminalBehavior, updateTerminalHotkeys, updateWallpaperEnabled, updateWallpaperOpacity,
   uploadDuplicateApplyAll, uploadDuplicatePrompt, uploadWatchedFileAlways, uploadWatchedFileOnce, visibleAuditEntries,
-  vncAutoFit, vncCanResize, vncCustomHeight, vncCustomWidth, vncDesktopSize, vncDialogOpen, vncResizing,
+  vncAutoFit, vncCanResize, vncCustomHeight, vncCustomWidth, vncDesktopSize, vncDialogOpen, vncReadOnly, vncResizing,
   vncResizeSupported, vncResolutionOpen, vncScaleMode, wallpaperEnabled, wallpaperOpacity, wallpaperSessionOnly, watchModifiedPrompt,
   watchModifiedQueue, webglEnabled,
 } = bindings;
@@ -138,7 +140,7 @@ watch(
          条整行消失）；状态与动作仍由本文件持有，经显式 props/v-model/actions
          下发。 -->
     <WorkbenchToolbar
-      v-if="!panelSurface"
+      v-if="!panelSurface && !homeMode"
       v-model:connection-info-open="connectionInfoOpen"
       v-model:agent-mode-open="agentModeOpen"
       v-model:importPanelOpen="importPanelOpen"
@@ -171,6 +173,7 @@ watch(
       :vnc-auto-fit="vncAutoFit"
       :vnc-resize-supported="vncResizeSupported"
       :vnc-desktop-size="vncDesktopSize"
+      :vnc-read-only="vncReadOnly"
       :t="t"
       :toolbar-style="toolbarStyle"
       :connection="connection"
@@ -278,7 +281,15 @@ watch(
       <ToastViewport class="error-viewport" />
     </ToastProvider>
 
-    <WorkbenchWorkspace :bindings="bindings" />
+    <WorkbenchHome
+      v-if="homeMode"
+      :locale="locale"
+      :t="t"
+      :open-connection="(c: HomeConnection) => openConnectionSurface(c)"
+      :open-local-terminal="() => openLocalShellSurface()"
+      :open-settings="() => (settingsOpen = true)"
+    />
+    <WorkbenchWorkspace v-else :bindings="bindings" />
 
     <!-- 内联弹窗宿主（T21 迁入 components/WorkbenchDialogs.vue）：OTP/会话导入、
          文件预览（含编辑态与 JSON 面板）、录制删除/一键清空、传输历史清空、审计

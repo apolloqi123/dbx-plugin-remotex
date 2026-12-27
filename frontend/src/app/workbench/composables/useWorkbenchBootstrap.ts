@@ -3,6 +3,7 @@ import { subscribeHostEnvironment } from "../../../../../shared/frontend/hostThe
 import type { DbxPluginAppearanceInput } from "../../../shared/lib/appearance";
 import { pluginStore } from "../../../shared/lib/pluginStore";
 import { readPluginMode, readPluginShell } from "../../../shared/lib/pluginContext";
+import { promoteQuickConnectHostContext } from "../../lib/homeConnections";
 import { isDbxPluginTheme, onHostThemeChange, themeToAppearance } from "../../../shared/lib/hostTheme";
 import type { PersistThrottle } from "../../lib/persistThrottle";
 import type { RdpSessionStateView } from "../../../features/remote-desktop/lib/rdpFrame";
@@ -11,17 +12,11 @@ import type { UploadAckWaiters } from "../../../features/transfers/lib/uploadAck
 import { pickLiveSessionForReattach, pickProtocolSessionForReattach } from "../../../features/connections/lib/sessionRestore";
 import { resolveRestoredConnectionProtocol } from "./restoredProtocolRetry";
 import type { ReplayResult } from "../../../features/connections/lib/sshConnectionTypes";
-import {
-  extractMcpSettingsMirror,
-  loadMcpSettingsMirror,
-  mcpSettingsMirrorEquals,
-  persistMcpSettingsMirror,
-} from "../../../features/settings/lib/settingsModel";
+import { syncMcpSettingsMirror } from "./mcpSettingsMirror";
 import type { HostDragTreePane } from "./useHostDragBridge";
 
 /** 宿主桥 filedrop 条目（与 useHostFileDrag 的入参同形）。 */
 type HostFileDropFile = { handleId: string; name: string; size: number; contentType: string; relativePath?: string };
-
 /** Telnet/串口帧缓冲（useProtocolFrameBuffers 持有）。 */
 type PendingFrames = Map<number, { stream: number; data: Uint8Array }>;
 
@@ -41,6 +36,7 @@ export function useWorkbenchBootstrap(options: {
   connectionId: Readonly<Ref<string>>;
   workbenchId: Readonly<Ref<string>>;
   restored: Readonly<Ref<boolean>>;
+  homeMode: Ref<boolean>;
   // 宿主拖拽桥（useHostDragBridge）：SDK 监听与原始 postMessage 共用同一份逻辑。
   sftpDragDropTarget: Ref<string>;
   sftpTreePane: Ref<HostDragTreePane | null>;
@@ -68,7 +64,7 @@ export function useWorkbenchBootstrap(options: {
   telnetState: Ref<"idle" | "connecting" | "running" | "closed">;
   telnetLastSequence: Ref<number>;
   telnetPendingFrames: PendingFrames;
-  reattachVncSession: (session: { sessionId: string; host?: string; port?: number }) => Promise<void>;
+  reattachVncSession: (session: { sessionId: string; host?: string; port?: number; readOnly?: boolean }) => Promise<void>;
   rdpSession: Ref<{ sessionId: string; host: string; port: number } | null>;
   rdpState: Ref<RdpSessionStateView>;
   serialSession: Ref<{ sessionId: string; port: string; baudRate: number } | null>;
@@ -145,6 +141,7 @@ export function useWorkbenchBootstrap(options: {
     connectionId,
     workbenchId,
     restored,
+    homeMode,
     sftpDragDropTarget,
     sftpTreePane,
     applyHostDragState,
@@ -246,15 +243,16 @@ export function useWorkbenchBootstrap(options: {
     return window.dbxPlugin;
   }
 
-  /** 恢复态冷缓存：宿主可能在标签恢复后才重推连接凭据，sidecar 才会暂存
-   *  协议。有界后台重试，命中即写回（cleanup 会自动收起右栏）。 */
-
   async function initialize() {
     const api = await waitForHostApi();
-    hostContext.value = await Promise.any([
+    const initialContext = await Promise.any([
       api.ready,
       api.request<Record<string, unknown>>("host.getContext"),
     ]);
+    // Quick-connect tabs opened from the home page carry the ad-hoc connection
+    // in context.plugin (host-reserved connectionId lives only on the host side);
+    // promote it into the host-context shape the rest of the workbench reads.
+    hostContext.value = promoteQuickConnectHostContext(initialContext) ?? initialContext;
     resetTransportReuseState(hostContext.value);
     locale.value = api.locale || "zh-CN";
     // UI 状态恢复必须等 pluginStore 水合（宿主 storage 白名单键异步灌入）：
@@ -288,7 +286,7 @@ export function useWorkbenchBootstrap(options: {
     unsubscribeEnvironment = subscribeHostEnvironment<DbxPluginAppearance, DbxPluginTheme>(api, {
       onLocale: (nextLocale) => (locale.value = nextLocale || "zh-CN"),
       onContext: (context) => {
-        hostContext.value = context;
+        hostContext.value = promoteQuickConnectHostContext(context) ?? context;
       },
       onAppearance: applyAppearance,
       onTheme: (theme) => applyAppearance(themeToAppearance(theme)),
@@ -320,12 +318,19 @@ export function useWorkbenchBootstrap(options: {
     const reattachLookup = readPluginMode(hostContext.value) !== "local-terminal" && connectionId.value && workbenchId.value && !restored.value
       ? findReattachSession()
       : Promise.resolve("");
+    const pluginMode = readPluginMode(hostContext.value);
+    // No-session workbench home: a workbench tab opened without a connection
+    // renders the welcome/quick-connect home page instead of failing with a
+    // missing bridge error. Connectionless local-terminal tabs keep their own path.
+    const isHome = pluginMode !== "local-terminal" && !connectionId.value;
     await nextTick();
-    createTerminal();
+    // Home has no terminal stage mounted: skip xterm creation so the transient
+    // pre-boot workspace render never boots a throwaway terminal instance.
+    if (!isHome) createTerminal();
     // P0 connectionless local-terminal passthrough (HOST_PLUGIN_UI_SPEC §4/§7.1): when the host opens this workbench with
     // the workbench is opened with the command context (plugin.mode="local-terminal") (command
     // panel / toolbar entry / self-open bridge), the SSH connection flow is skipped and the local terminal opens directly.
-    if (readPluginMode(hostContext.value) === "local-terminal") {
+    if (pluginMode === "local-terminal") {
       if (!workbenchId.value) throw new Error(t("errors.hostBridgeMissing"));
       await hydratePrefs();
       // Bottom dock / webview rebuild reopen: first reattach the live shell still bound to this workbenchId in the
@@ -343,7 +348,13 @@ export function useWorkbenchBootstrap(options: {
       await startLocalTerminal(readPluginShell(hostContext.value) || undefined);
       return;
     }
-    if (!connectionId.value || !workbenchId.value) throw new Error(t("errors.hostBridgeMissing"));
+    if (isHome) {
+      if (!workbenchId.value) throw new Error(t("errors.hostBridgeMissing"));
+      homeMode.value = true;
+      await hydratePrefs();
+      return;
+    }
+    if (!workbenchId.value) throw new Error(t("errors.hostBridgeMissing"));
     const state = initialState();
     if (restored.value) {
       terminalState.value = "disconnected"; terminalError.value = t("restartDisconnected");
@@ -419,6 +430,7 @@ export function useWorkbenchBootstrap(options: {
     port?: number;
     baudRate?: number;
     binaryInput?: boolean;
+    readOnly?: boolean;
   }
 
   async function reattachProtocolSession(): Promise<boolean> {
@@ -472,35 +484,6 @@ export function useWorkbenchBootstrap(options: {
     return true;
   }
 
-  // ---------------------------------------------------------------------------
-  // MCP 设置镜像（存储迁移批 1，IMPL_PLAN_STORAGE_SYNC）：sidecar 在 MCP serve
-  // 时直接消费 mcp-settings.json，pluginStore 里只存「云同步载荷」。启动时：
-  // store 缺失 → 从 sidecar persisted 值播种；存在但与 sidecar 不一致（云同步
-  // 恢复后）→ 把 store 推回 sidecar。set 是部分更新，localTransferRoot 由
-  // sidecar 保留，不进镜像。保存侧的双写在 SettingsDialog.saveMcpSettings。
-  // ---------------------------------------------------------------------------
-
-  async function syncMcpSettingsMirror() {
-    const stored = loadMcpSettingsMirror();
-    try {
-      const remote = extractMcpSettingsMirror(await window.dbxPlugin.invoke<unknown>("mcp/settings/get", {}));
-      if (stored === null) {
-        persistMcpSettingsMirror(remote);
-        return;
-      }
-      if (!mcpSettingsMirrorEquals(stored, remote)) {
-        await window.dbxPlugin.invoke("mcp/settings/set", {
-          maxReadBytes: stored.maxReadBytes,
-          maxUploadBytes: stored.maxUploadBytes,
-          maxDownloadBytes: stored.maxDownloadBytes,
-          execPermissionMode: stored.execPermissionMode,
-          connectionScope: stored.connectionScope,
-        });
-      }
-    } catch {
-      // sidecar 不可用（旧版/降级）：跳过，下次启动重试。
-    }
-  }
 
   function mount() {
     document.addEventListener("click", onDocumentClickCloseMenus);

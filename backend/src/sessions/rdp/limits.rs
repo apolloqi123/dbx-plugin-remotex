@@ -9,6 +9,9 @@ pub(crate) const MIN_DESKTOP_WIDTH: u16 = 640;
 pub(crate) const MIN_DESKTOP_HEIGHT: u16 = 480;
 pub(crate) const MAX_DESKTOP_WIDTH: u16 = 3840;
 pub(crate) const MAX_DESKTOP_HEIGHT: u16 = 2160;
+/// RDP TS_UD_CS_CORE DesktopScaleFactor range (ironrdp: 100..=500; 100 = 1:1).
+pub(crate) const MIN_DESKTOP_SCALE_FACTOR: u32 = 100;
+pub(crate) const MAX_DESKTOP_SCALE_FACTOR: u32 = 500;
 /// Clipboard package bound (checklist §3-E: NyaTerm's 16 MiB, whole-package
 /// rejection, never truncation).
 pub(crate) const MAX_CLIPBOARD_TEXT_BYTES: usize = 16 * 1024 * 1024;
@@ -22,6 +25,16 @@ pub(crate) fn validate_desktop_size(width: u16, height: u16) -> Result<(), Strin
     {
         return Err(format!(
             "RDP desktop size must be within {MIN_DESKTOP_WIDTH}x{MIN_DESKTOP_HEIGHT} .. {MAX_DESKTOP_WIDTH}x{MAX_DESKTOP_HEIGHT}"
+        ));
+    }
+    Ok(())
+}
+
+/// Desktop scale factor gate applied at start and at `rdp/resize`.
+pub(crate) fn validate_desktop_scale_factor(scale_factor: u32) -> Result<(), String> {
+    if !(MIN_DESKTOP_SCALE_FACTOR..=MAX_DESKTOP_SCALE_FACTOR).contains(&scale_factor) {
+        return Err(format!(
+            "RDP scale factor must be within {MIN_DESKTOP_SCALE_FACTOR}..={MAX_DESKTOP_SCALE_FACTOR}"
         ));
     }
     Ok(())

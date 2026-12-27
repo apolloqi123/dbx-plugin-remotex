@@ -222,6 +222,16 @@ export const WORKBENCH_GLYPHS = {
     p("M10.6 8.6v4l3.4-2Z"),
   ],
   power: [p("M12 3.2v8.2"), p("M7 5.6a7.6 7.6 0 1 0 10 0")],
+  // VNC 仅查看：睁眼 = 当前可操作，点击切到仅查看；斜线眼 = 当前仅查看。
+  eye: [
+    p("M2.6 12s3.4-6.4 9.4-6.4S21.4 12 21.4 12s-3.4 6.4-9.4 6.4S2.6 12 2.6 12Z"),
+    c(12, 12, 2.8),
+  ],
+  "eye-off": [
+    p("M2.6 12s3.4-6.4 9.4-6.4S21.4 12 21.4 12s-3.4 6.4-9.4 6.4S2.6 12 2.6 12Z"),
+    c(12, 12, 2.8),
+    p("M4 4l16 16"),
+  ],
 } as const satisfies Record<string, readonly GlyphShape[]>;
 
 export type WorkbenchGlyphName = keyof typeof WORKBENCH_GLYPHS;

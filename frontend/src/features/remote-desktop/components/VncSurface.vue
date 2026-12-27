@@ -5,8 +5,16 @@
 // （connecting/closed）由 App.vue 的 terminal-overlay 分支承担，本组件
 // 只负责活的桌面画面与输入采集。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { decodeVncFramePatches, mapKeyboardEventToVncKeysym, pointerButtonMask, type VncFramePatch, type VncInputEvent } from "../lib/vncFrame";
-import { isLocalOnlyShortcut, isMacPlatform, isMetaCode, isPasteShortcut, metaMapsToControl } from "../lib/remoteKeyboard";
+import { buildVncCompositionKeyEvents, decodeVncFramePatches, mapKeyboardEventToVncKeysym, pointerButtonMask, type VncFramePatch, type VncInputEvent } from "../lib/vncFrame";
+import {
+  isCompositionConfirmKey,
+  isImeComposing,
+  isLocalOnlyShortcut,
+  isMacPlatform,
+  isMetaCode,
+  isPasteShortcut,
+  metaMapsToControl,
+} from "../lib/remoteKeyboard";
 import { cursorFromPointer } from "../lib/remoteCursor";
 import { localKeyPan, localWheelAxes } from "../lib/vncScroll";
 import type { RdpPointerEvent } from "../lib/rdpFrame";
@@ -15,8 +23,13 @@ import type { VncScaleMode } from "../lib/vncFrame";
 
 interface Props {
   scaleMode: VncScaleMode;
+  /** Read-only (view only): pointer, wheel, keyboard, paste and clipboard
+   *  events are all dropped; the framebuffer still renders. */
+  readOnly?: boolean;
+  /** Optional badge text shown while readOnly (i18n supplied by the parent). */
+  readOnlyLabel?: string;
 }
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), { readOnly: false, readOnlyLabel: "" });
 const emit = defineEmits<{
   input: [VncInputEvent];
   "clipboard-out": [string];
@@ -240,16 +253,22 @@ function releasePointer(event: PointerEvent) {
 
 function onPointerDown(event: PointerEvent) {
   event.preventDefault();
+  if (props.readOnly) return;
   canvasRef.value?.focus();
   capturePointer(event);
   sendPointer(event);
 }
 
 function onPointerMove(event: PointerEvent) {
+  if (props.readOnly) return;
   sendPointer(event);
 }
 
 function onPointerUp(event: PointerEvent) {
+  if (props.readOnly) {
+    releasePointer(event);
+    return;
+  }
   sendPointer(event);
   releasePointer(event);
 }
@@ -257,11 +276,13 @@ function onPointerUp(event: PointerEvent) {
 function onPointerCancel(event: PointerEvent) {
   // 系统取消指针（触控/窗口切换）：补 release-all，避免远端粘键。
   releasePointer(event);
+  if (props.readOnly) return;
   releaseAllKeys();
   emit("input", { kind: "release-all" });
 }
 
 function onPointerLeave(event: PointerEvent) {
+  if (props.readOnly) return;
   // 未捕获时拖拽移出画布补发释放；捕获期间 leave 不触发，由 pointerup/cancel 收口。
   if (canvasRef.value?.hasPointerCapture?.(event.pointerId)) return;
   sendPointer(event);
@@ -282,6 +303,8 @@ function onWheel(event: WheelEvent) {
     const axes = localWheelAxes(holder, deltaX, deltaY);
     if (axes.x || axes.y) return;
   }
+  // Read-only still allows local panning above but never forwards the wheel.
+  if (props.readOnly) return;
   // RFB buttons 4/5 scroll vertically, 6/7 horizontally.
   const wheelMask =
     deltaY < 0 ? 8 : deltaY > 0 ? 16 : deltaX < 0 ? 32 : deltaX > 0 ? 64 : 0;
@@ -336,6 +359,7 @@ function emitMappedKey(key: string, code: string, pressed: boolean): boolean {
 /** 宿主 → 远端剪贴板写入后补发 Ctrl+V：用户只按一次粘贴键。
  *  macOS 也发送 Control（远端是 Windows/Linux 语义）。 */
 function sendPasteShortcut() {
+  if (props.readOnly) return;
   // If the user is already holding Control (e.g. Ctrl+V), reuse it instead of
   // releasing it early.
   const syntheticControl = !pressedKeysyms.has(0xffe3);
@@ -345,7 +369,45 @@ function sendPasteShortcut() {
   if (syntheticControl) emitMappedKey(CONTROL_KEY.key, CONTROL_KEY.code, false);
 }
 
+// IME 组合态：组合期间按键只归输入法，compositionend 提交的文本逐字走 keysym 事件。
+let imeComposing = false;
+let lastCompositionEndAt = 0;
+
+// Read-only: turning it on drops any held remote keys so nothing stays stuck.
+watch(
+  () => props.readOnly,
+  (readOnly, previous) => {
+    if (readOnly && !previous) releaseAllKeys();
+    if (readOnly) {
+      imeComposing = false;
+      lastCompositionEndAt = 0;
+    }
+  },
+);
+
+function onCompositionStart() {
+  if (props.readOnly) return;
+  imeComposing = true;
+}
+
+function onCompositionEnd(event: CompositionEvent) {
+  if (props.readOnly) return;
+  imeComposing = false;
+  lastCompositionEndAt = performance.now();
+  const text = event.data ?? "";
+  if (!text) return;
+  for (const input of buildVncCompositionKeyEvents(text)) emit("input", input);
+}
+
 function onKeyDown(event: KeyboardEvent) {
+  if (props.readOnly) return;
+  // 中文/日文/韩文输入法：组合中的候选键、确认键都不发往远端；
+  // 提交后的文本由 compositionend 逐字发送。
+  if (isImeComposing(event, imeComposing)) return;
+  if (isCompositionConfirmKey(event, lastCompositionEndAt, performance.now())) {
+    event.preventDefault();
+    return;
+  }
   // Ctrl/Cmd+V：交给父组件同步（读取失败也会补发 Ctrl+V，不会吞键）。
   if (isPasteShortcut(event)) {
     event.preventDefault();
@@ -386,6 +448,7 @@ function onKeyDown(event: KeyboardEvent) {
 }
 
 function onKeyUp(event: KeyboardEvent) {
+  if (props.readOnly) return;
   if (isMac && isMetaCode(event.code) && pressedCodes.has(event.code)) {
     event.preventDefault();
     emitMappedKey(CONTROL_KEY.key, CONTROL_KEY.code, false);
@@ -399,11 +462,13 @@ function onKeyUp(event: KeyboardEvent) {
 
 function onBlur() {
   focused.value = false;
+  imeComposing = false;
   // 焦点丢失（切窗/切面板）释放全部按下的键，避免远端粘键。
   releaseAllKeys();
 }
 
 function onPaste(event: ClipboardEvent) {
+  if (props.readOnly) return;
   const text = event.clipboardData?.getData("text");
   if (text) {
     event.preventDefault();
@@ -422,7 +487,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="holderRef" class="vnc-surface-holder" :class="[scaleClass, { 'is-focused': focused }]">
+  <div ref="holderRef" class="vnc-surface-holder" :class="[scaleClass, { 'is-focused': focused, 'is-read-only': readOnly }]">
     <canvas
       ref="canvasRef"
       class="vnc-canvas"
@@ -437,10 +502,13 @@ onBeforeUnmount(() => {
       @wheel="onWheel"
       @keydown="onKeyDown"
       @keyup="onKeyUp"
+      @compositionstart="onCompositionStart"
+      @compositionend="onCompositionEnd"
       @focus="focused = true"
       @blur="onBlur"
       @paste="onPaste"
     ></canvas>
+    <span v-if="readOnly && readOnlyLabel" class="vnc-read-only-pill" role="status">{{ readOnlyLabel }}</span>
   </div>
 </template>
 
@@ -467,6 +535,26 @@ onBeforeUnmount(() => {
 }
 .vnc-surface-holder.is-focused .vnc-canvas {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary, #2563eb) 35%, transparent);
+}
+.vnc-surface-holder.is-read-only .vnc-canvas {
+  cursor: default;
+}
+.vnc-read-only-pill {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  pointer-events: none;
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--primary, #2563eb) 45%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--background) 82%, transparent);
+  color: var(--foreground);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  box-shadow: 0 2px 10px color-mix(in srgb, #000 18%, transparent);
 }
 /* fit：等比缩放到视图内（默认）。 */
 .vnc-scale-fit .vnc-canvas {

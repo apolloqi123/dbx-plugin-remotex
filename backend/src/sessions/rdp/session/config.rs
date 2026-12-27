@@ -40,7 +40,7 @@ pub(crate) fn build_ironrdp_config(
         )
         .with_desktop_width(entry.width.load(Ordering::Acquire))
         .with_desktop_height(entry.height.load(Ordering::Acquire))
-        .with_desktop_scale_factor(100)
+        .with_desktop_scale_factor(entry.scale_factor.load(Ordering::Acquire))
         .with_color_depth(32)
         .with_credssp(entry.use_nla)
         // TLS is always on: CredSSP rides on TLS and the legacy "standard
