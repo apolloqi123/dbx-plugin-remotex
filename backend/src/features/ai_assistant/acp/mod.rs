@@ -38,6 +38,10 @@ use tokio::sync::mpsc;
 use super::protocol::PermissionMode;
 
 /// Idle sessions are shut down after this long without a prompt/poll.
+/// This is process garbage collection only — it never caps a running turn:
+/// the frontend polls `snapshot()` every 160ms while a turn is active, which
+/// refreshes `updated_ms`. Turn-duration limiting lives in `session.rs`
+/// (`ACP_STALL_TIMEOUT`, inactivity-based).
 pub(crate) const IDLE_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 const MAX_SESSIONS: usize = 16;
 /// Shared prompt byte cap (frontend transcript is 48k chars; UTF-8 CJK up to 4 bytes).

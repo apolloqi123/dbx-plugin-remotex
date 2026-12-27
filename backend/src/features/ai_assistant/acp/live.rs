@@ -13,7 +13,9 @@ use tokio::sync::mpsc;
 use super::super::protocol::PermissionMode;
 use super::{AcpModelOption, AcpSnapshot, AcpTarget};
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(12);
+/// Local agent cold start (spawning a Node-based agent, initializing its
+/// config) can be slow on busy hosts; 12s cut off legitimate starts.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) struct SessionConfig {
     pub(super) agent_label: String,
@@ -336,16 +338,18 @@ pub(super) async fn read_response(
     notifications: &mut Vec<Value>,
 ) -> Result<Value, String> {
     let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
+    let timeout_error =
+        || format!("timed out waiting for the agent after {}s", HANDSHAKE_TIMEOUT.as_secs());
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
-            return Err("timed out waiting for the agent".to_string());
+            return Err(timeout_error());
         }
         let line = match tokio::time::timeout(remaining, lines.next_line()).await {
             Ok(Ok(Some(line))) => line,
             Ok(Ok(None)) => return Err("the agent closed stdout".to_string()),
             Ok(Err(error)) => return Err(format!("agent read failed: {error}")),
-            Err(_) => return Err("timed out waiting for the agent".to_string()),
+            Err(_) => return Err(timeout_error()),
         };
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
             continue;

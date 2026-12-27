@@ -5,7 +5,14 @@
 
 export interface DbxPluginApiLike {
   request<T = unknown>(method: string, params?: unknown): Promise<T>;
-  readonly capabilities?: { ai?: boolean } & Record<string, unknown>;
+  readonly capabilities?: { ai?: boolean; aiCompletion?: boolean; aiCompletionStream?: boolean } & Record<string, unknown>;
+  /** Desktop host AI streaming namespace (present when the host bridge exposes it). */
+  readonly ai?: {
+    generateTextStream?: (options: { configId: string; model: string; prompt: string; requestId: string }) => Promise<string>;
+    cancelGeneration?: (requestId: string) => Promise<boolean>;
+  };
+  // Host event union varies across bridges; the generator only narrows chunk events.
+  onEvent?: (listener: (event: any) => void) => () => void;
 }
 
 /** 宿主 AI 面板可用：capabilities.ai 为 true（桥广播位 = openAiConversation 在位）。 */
@@ -94,9 +101,121 @@ export function pickDefaultAiModel(models: readonly AiModelRow[]): AiModelRow | 
   return models.find((row) => row.isDefault) ?? models[0] ?? null;
 }
 
-/** 直连文本生成：prompt ≤100k、返回纯文本 ≤16k（宿主裁剪）。异常原样上抛。 */
-export async function generateAiText(api: DbxPluginApiLike, input: { configId: string; model: string; prompt: string }): Promise<string> {
-  return api.request<string>("host.ai.generateText", input);
+/**
+ * Host AI channel inactivity timeout (front/back ACP sessions use the same
+ * 15-minute stall window). Continuous streaming chunks reset the timer; only
+ * a long silent gap (or a non-streaming request with no answer at all) fails.
+ */
+export const HOST_AI_STALL_TIMEOUT_MS = 15 * 60_000;
+
+function aiStallError(stallMs: number, streaming: boolean): Error {
+  const seconds = Math.max(1, Math.round(stallMs / 1000));
+  return new Error(
+    streaming
+      ? `AI request timed out: no progress from the model for ${seconds}s`
+      : `AI request timed out: no response from the model for ${seconds}s`,
+  );
+}
+
+function requestIdForStream(): string {
+  const cryptoApi = globalThis.crypto as { randomUUID?: () => string } | undefined;
+  if (cryptoApi?.randomUUID) return `ai-${cryptoApi.randomUUID()}`;
+  return `ai-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+/**
+ * 直连文本生成：prompt ≤100k、返回纯文本 ≤16k（宿主裁剪）。
+ *
+ * 旧宿主走 host.ai.generateText（无进度信号，整次响应受 inactivity 计时保护）；
+ * 支持流式（capabilities.aiCompletionStream）的宿主改走 generateTextStream，
+ * 每收到 host.ai.generationChunk 进度事件就重置 inactivity 计时——模型持续输出
+ * 就不会被总时长误杀，长时间无任何进展才以明确的超时错误失败并取消生成。
+ */
+export async function generateAiText(
+  api: DbxPluginApiLike,
+  input: { configId: string; model: string; prompt: string },
+  options: { stallTimeoutMs?: number } = {},
+): Promise<string> {
+  const stallMs = Math.max(1, options.stallTimeoutMs ?? HOST_AI_STALL_TIMEOUT_MS);
+  const streamFn = api.ai?.generateTextStream;
+  const streaming = api.capabilities?.aiCompletionStream === true
+    && typeof streamFn === "function"
+    && typeof api.onEvent === "function";
+
+  if (streaming) {
+    const requestId = requestIdForStream();
+    return await new Promise<string>((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let unsubscribe: (() => void) | undefined;
+      const cleanup = () => {
+        if (timer !== undefined) clearTimeout(timer);
+        timer = undefined;
+        try {
+          unsubscribe?.();
+        } catch {
+          // ignore unsubscribe failures from legacy bridges
+        }
+        unsubscribe = undefined;
+      };
+      const fail = (error: Error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      };
+      const finish = (text: string) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(text);
+      };
+      const touch = () => {
+        if (settled) return;
+        if (timer !== undefined) clearTimeout(timer);
+        timer = setTimeout(() => {
+          // Cancel the host-side generation so it does not keep the model busy.
+          void Promise.resolve(api.ai?.cancelGeneration?.(requestId)).catch(() => false);
+          fail(aiStallError(stallMs, true));
+        }, stallMs);
+      };
+      unsubscribe = api.onEvent!((event) => {
+        if (event?.method !== "host.ai.generationChunk") return;
+        const params = event.params;
+        if (!params || params.requestId !== requestId) return;
+        touch();
+      });
+      touch();
+      Promise.resolve()
+        .then(() => streamFn!({ ...input, requestId }))
+        .then(finish, (cause) => fail(cause instanceof Error ? cause : new Error(String(cause))));
+    });
+  }
+
+  return await new Promise<string>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(aiStallError(stallMs, false));
+    }, stallMs);
+    Promise.resolve()
+      .then(() => api.request<string>("host.ai.generateText", input))
+      .then(
+        (text) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(text);
+        },
+        (cause) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(cause);
+        },
+      );
+  });
 }
 
 /** 推送 AI 面板推荐卡（≤5 张，随工作台存续不持久化）。best-effort 由调用方容错。 */

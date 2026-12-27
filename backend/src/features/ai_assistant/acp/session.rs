@@ -15,7 +15,45 @@ pub(super) use super::update::{apply_update, upsert_tool};
 use super::{AcpPendingApproval, AcpSnapshot};
 use crate::features::mcp::safety::{self, CommandRisk};
 
-const TURN_TIMEOUT: Duration = Duration::from_secs(300);
+/// 无进展（stall）超时阈值：与前端 `ACP_STALL_TIMEOUT_MS` 对齐（15 分钟）。
+///
+/// 这不是整轮总时长上限：只要期间有 agent 输出（`session/update` 流式文本、
+/// 工具状态变化、权限请求等）或用户决策，看门狗就重新计时；只有连续这么久
+/// 完全没有任何消息/进展才判定超时并结束本轮。已存在的旧常量为 300s 且一
+/// 到点就砍掉整轮，经过慢路由时正常长回复会被误判超时。
+pub(super) const ACP_STALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// 单轮的无进展看门狗（可单测）。
+pub(super) struct StallTimer {
+    stall: Duration,
+    deadline: tokio::time::Instant,
+}
+
+impl StallTimer {
+    pub(super) fn new(stall: Duration) -> Self {
+        Self {
+            stall,
+            deadline: tokio::time::Instant::now() + stall,
+        }
+    }
+
+    /// 任意 agent 消息（或用户决策/取消）都算进展：把截止时间往后推。
+    pub(super) fn touch(&mut self) {
+        self.deadline = tokio::time::Instant::now() + self.stall;
+    }
+
+    pub(super) fn deadline(&self) -> tokio::time::Instant {
+        self.deadline
+    }
+
+    /// 超时错误必须明确说明“超时”，并带上无进展秒数，便于前端直接展示。
+    pub(super) fn stall_error(&self) -> String {
+        format!(
+            "ai: the local agent timed out (no response or progress for {}s)",
+            self.stall.as_secs()
+        )
+    }
+}
 
 pub(super) use super::live::{SessionCommand, SessionConfig};
 
@@ -54,23 +92,26 @@ pub(super) async fn run_actor(
     let mut reader: Option<tokio::task::JoinHandle<()>> = None;
     let mut active: Option<ActiveTurn> = None;
     let mut mode_wait: Option<ModeWait> = None;
-    let mut turn_deadline = tokio::time::Instant::now() + TURN_TIMEOUT;
+    let mut stall = StallTimer::new(ACP_STALL_TIMEOUT);
     loop {
         let turn_active = active.is_some() || mode_wait.is_some();
         let command = tokio::select! {
             command = rx.recv() => {
                 let Some(command) = command else { break; };
-                turn_deadline = tokio::time::Instant::now() + TURN_TIMEOUT;
+                // Any command/message is activity: reset the inactivity timer.
+                stall.touch();
                 command
             }
-            _ = tokio::time::sleep_until(turn_deadline), if turn_active => {
+            _ = tokio::time::sleep_until(stall.deadline()), if turn_active => {
+                let message = stall.stall_error();
                 if let Some(turn) = active.take() {
-                    set_error(&turn.state, "ai: the agent timed out".to_string());
+                    set_error(&turn.state, message.clone());
                 }
                 if let Some(wait) = mode_wait.take() {
-                    set_error(&wait.state, "ai: the agent timed out".to_string());
+                    set_error(&wait.state, message);
                 }
                 teardown(&mut live, &mut reader).await;
+                stall.touch();
                 continue;
             }
         };

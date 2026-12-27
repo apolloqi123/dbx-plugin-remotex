@@ -33,6 +33,16 @@ const commandStart = ref(0);
 const commandQuery = ref("");
 const commandIndex = ref(0);
 
+// 中文/日文等输入法（IME）组合态：event.isComposing 在部分浏览器（尤其
+// Safari 的 compositionend 之后补发的确认回车）不可靠，必须自己用
+// compositionstart/compositionend 追踪，并兼容 keyCode === 229 的合成键事件。
+const composing = ref(false);
+let compositionEndedAt = 0;
+/** compositionend 后紧跟的确认回车在 Safari/Chrome 上可能变成普通 keydown
+ *  （isComposing=false、keyCode=13）。短暂窗口内吞掉这一下，避免把“选词
+ *  确认”误当发送或斜杠命令选择。 */
+const COMPOSITION_ENTER_GRACE_MS = 100;
+
 const localCommand = computed(() => {
   const text = draft.value.trim();
   return text === "/clear" || text === "/skills";
@@ -145,7 +155,37 @@ function onInput() {
   resize();
 }
 
+function onCompositionStart() {
+  composing.value = true;
+  compositionEndedAt = 0;
+}
+
+function onCompositionEnd() {
+  composing.value = false;
+  compositionEndedAt = Date.now();
+}
+
+function onBlur() {
+  // 某些浏览器在失焦时不会补发 compositionend，避免 composing 卡在 true
+  // 导致之后所有回车都被吞。
+  composing.value = false;
+}
+
 function onKeydown(event: KeyboardEvent) {
+  // 输入法组合期间的按键（含回车选候选、keyCode === 229 的合成事件）不进入
+  // 发送/命令选择逻辑；也不 preventDefault，避免打断候选上屏。
+  if (composing.value || event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Enter" && compositionEndedAt) {
+    const elapsed = Date.now() - compositionEndedAt;
+    compositionEndedAt = 0;
+    if (elapsed >= 0 && elapsed <= COMPOSITION_ENTER_GRACE_MS) {
+      // compositionend 后紧跟的确认回车：吞掉，要求用户再按一次 Enter。
+      event.preventDefault();
+      return;
+    }
+  } else if (event.key !== "Enter") {
+    compositionEndedAt = 0;
+  }
   if (commandOpen.value) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -156,7 +196,6 @@ function onKeydown(event: KeyboardEvent) {
       return;
     }
     if (event.key === "Enter" || event.key === "Tab") {
-      if (event.isComposing) return;
       const command = filteredCommands.value[commandIndex.value];
       if (command) {
         event.preventDefault();
@@ -170,7 +209,7 @@ function onKeydown(event: KeyboardEvent) {
       return;
     }
   }
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+  if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     submit();
   }
@@ -197,6 +236,9 @@ function onKeydown(event: KeyboardEvent) {
         :disabled="!!disabledReason"
         @input="onInput"
         @click="updateCommands"
+        @compositionstart="onCompositionStart"
+        @compositionend="onCompositionEnd"
+        @blur="onBlur"
         @keydown="onKeydown"
       />
       <div class="ai-composer-bar">

@@ -20,9 +20,36 @@ export interface AcpRuntimeOptions {
   getTarget: () => AiPanelTarget | null;
   getMode: () => AiPermissionMode;
   getServerKey: () => string;
+  /** 无进展超时（毫秒）：测试可缩短，默认 {@link ACP_STALL_TIMEOUT_MS}。 */
+  stallTimeoutMs?: number;
+  /** 轮询间隔（毫秒）：测试可缩短，默认 160。 */
+  pollIntervalMs?: number;
+}
+
+/**
+ * 无进展超时：只要轮询快照有变化（流式文本变长、工具状态变化、出现待审批），
+ * 就重新计时；整轮不设总时长上限。与后端 `acp/session.rs` 的
+ * `ACP_STALL_TIMEOUT`（900s）保持一致——后端先到点时由它返回带秒数的超时错误，
+ * 前端这里只作兜底。经过 magpie 等慢路由时，模型思考/排队再久也不会被 3 分钟
+ * 硬砍，只有真正卡死（900 秒零输出、零状态变化）才会超时。
+ */
+export const ACP_STALL_TIMEOUT_MS = 15 * 60_000;
+const POLL_INTERVAL_MS = 160;
+
+/** 轮询快照的“有进展”指纹：任何字段变化都算进展并重置无进展计时。 */
+function progressSignature(snapshot: AcpSnapshot): string {
+  const text = typeof snapshot.text === "string" ? snapshot.text.length : 0;
+  const tools = Array.isArray(snapshot.tools)
+    ? snapshot.tools
+        .map((tool) => `${tool.id}:${tool.status}:${tool.output?.length ?? 0}:${tool.exitCode ?? ""}`)
+        .join(",")
+    : "";
+  return `${snapshot.status}|${text}|${tools}|${snapshot.pending?.challengeId ?? ""}|${snapshot.title ?? ""}`;
 }
 
 export function useAiAcpRuntime(options: AcpRuntimeOptions) {
+  const stallTimeoutMs = options.stallTimeoutMs ?? ACP_STALL_TIMEOUT_MS;
+  const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
   let lastKey: string | null = null;
   // Serialize reset/prompt calls so a fire-and-forget reset from a context
   // switch can never kill the process a just-started turn is polling.
@@ -70,7 +97,8 @@ export function useAiAcpRuntime(options: AcpRuntimeOptions) {
       });
       const turnId = started?.turnId;
       if (!turnId) throw new Error("missing turn id");
-      const deadline = Date.now() + 180_000;
+      let lastProgressAt = Date.now();
+      let lastSignature = "";
       const denied = new Set<string>();
       while (true) {
         if (options.stopping.value) {
@@ -83,6 +111,11 @@ export function useAiAcpRuntime(options: AcpRuntimeOptions) {
         });
         if (snapshot.status === "done") return snapshot.text || "";
         if (snapshot.status === "error") throw new Error(snapshot.error || "agent error");
+        const signature = progressSignature(snapshot);
+        if (signature !== lastSignature) {
+          lastSignature = signature;
+          lastProgressAt = Date.now();
+        }
         if (
           snapshot.status === "awaiting-approval" &&
           snapshot.pending &&
@@ -99,14 +132,18 @@ export function useAiAcpRuntime(options: AcpRuntimeOptions) {
             });
             denied.add(snapshot.pending.challengeId);
           } catch {
-            // Retry on the next poll until the deadline.
+            // Retry on the next poll until the stall timeout.
           }
         }
-        if (Date.now() > deadline) {
+        const stalledMs = Date.now() - lastProgressAt;
+        if (stalledMs >= stallTimeoutMs) {
           await window.dbxPlugin.invoke("ai/acp/cancel", { key }).catch(() => undefined);
-          throw new Error("local agent timed out");
+          const seconds = Math.round(stalledMs / 1000);
+          throw new Error(
+            `local agent timed out: no progress from the agent for ${seconds}s`,
+          );
         }
-        await new Promise((resolve) => window.setTimeout(resolve, 160));
+        await new Promise((resolve) => window.setTimeout(resolve, pollIntervalMs));
       }
     });
   }

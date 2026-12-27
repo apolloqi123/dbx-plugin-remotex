@@ -1,6 +1,41 @@
-use super::session::{apply_update, choose_option};
+use super::session::{apply_update, choose_option, StallTimer, ACP_STALL_TIMEOUT};
 use super::{AcpManager, AcpSnapshot, AcpTarget};
 use serde_json::{json, Value};
+
+#[test]
+fn stall_timeout_is_a_long_inactivity_window_not_a_turn_cap() {
+    use std::time::Duration;
+    assert!(
+        ACP_STALL_TIMEOUT >= Duration::from_secs(10 * 60),
+        "local agent inactivity timeout must be at least 10 minutes"
+    );
+    assert_eq!(ACP_STALL_TIMEOUT.as_secs(), 15 * 60);
+    let timer = StallTimer::new(ACP_STALL_TIMEOUT);
+    let error = timer.stall_error();
+    assert!(error.contains("timed out"), "error must say timeout: {error}");
+    assert!(error.contains("no response or progress"), "error must say why: {error}");
+    assert!(error.contains("900s"), "error must include the window: {error}");
+}
+
+#[tokio::test]
+async fn stall_timer_keeps_extending_while_progress_continues() {
+    use std::time::Duration;
+    tokio::time::pause();
+    let mut timer = StallTimer::new(Duration::from_secs(10));
+    // Repeated progress every 8s for much longer than the 10s window must
+    // never expire (no total-duration cap).
+    for _ in 0..10 {
+        tokio::time::advance(Duration::from_secs(8)).await;
+        assert!(
+            timer.deadline() > tokio::time::Instant::now(),
+            "timer must not expire while progress keeps arriving"
+        );
+        timer.touch();
+    }
+    // Once progress stops, the same timer expires after the full window.
+    tokio::time::advance(Duration::from_secs(10)).await;
+    assert!(timer.deadline() <= tokio::time::Instant::now());
+}
 
 fn snapshot() -> AcpSnapshot {
     AcpSnapshot {
