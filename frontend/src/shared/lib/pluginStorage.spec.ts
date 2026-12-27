@@ -87,6 +87,8 @@ describe("ssh pluginStore wiring", () => {
         "ssh-workbench-ui",
         // 连接协议缓存：恢复态标签在 sidecar 协议暂存迟到时的门控依据。
         "remotex-connection-protocols",
+        // 首页最近连接顺序（homeConnections.ts 读写）。
+        "remotex-home-recent",
         // 存储迁移批 1（IMPL_PLAN_STORAGE_SYNC）：全局偏好三域权威键，
         // sidecar JSON 降级为一次性搬迁种子。
         "ssh-quick-commands",

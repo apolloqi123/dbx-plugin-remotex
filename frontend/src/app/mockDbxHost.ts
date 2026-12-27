@@ -44,6 +44,7 @@ import {
   context,
   fixtureParams,
   getMockLocale,
+  homeFixture,
   localOnlyContext,
   setMockLocale,
   theme,
@@ -76,7 +77,14 @@ const request: DbxPluginApi["request"] = async <T = unknown>(method: string, par
     return {
       connections: localOnlyContext
         ? []
-        : [{ id: "visual-connection", name: "Production SSH", providerId: CONNECTION_PROVIDER_ID, connectionType: "ssh", readOnly: !writable }],
+        : homeFixture
+          ? [
+              { id: "visual-connection", name: "Production SSH", providerId: CONNECTION_PROVIDER_ID, connectionType: "ssh", readOnly: !writable, connected: true },
+              { id: "visual-rdp", name: "Office Windows", providerId: CONNECTION_PROVIDER_ID, connectionType: "rdp", readOnly: false },
+              { id: "visual-vnc", name: "Lab VNC", providerId: CONNECTION_PROVIDER_ID, connectionType: "vnc", readOnly: true },
+              { id: "visual-telnet", name: "Core Router", providerId: CONNECTION_PROVIDER_ID, connectionType: "telnet", readOnly: false },
+            ]
+          : [{ id: "visual-connection", name: "Production SSH", providerId: CONNECTION_PROVIDER_ID, connectionType: "ssh", readOnly: !writable }],
     } as T;
   }
   return null as T;

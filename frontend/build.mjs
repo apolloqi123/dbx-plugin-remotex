@@ -72,7 +72,9 @@ if (corpusCopies !== 1) {
 
 // 体积预算：ui/index.html 为单文件插件 UI，语料/预览组件都内联在此。超预算
 // 说明又混入了可延迟加载或重复的大块内容（第一次修复前为 12,684,314 字节）。
-const UI_SIZE_BUDGET_BYTES = 9_750_000;
+// 9.75MB 是首页改版前的紧贴上限（当时 9,749,903 字节）；首页（含 7 种语言文案
+// 与样式）约 +55KB 后上调到 9.85MB，仍保留约 40KB 余量，防止再次混入重复大块内容。
+const UI_SIZE_BUDGET_BYTES = 9_850_000;
 const htmlBytes = Buffer.byteLength(html, "utf8");
 if (htmlBytes > UI_SIZE_BUDGET_BYTES) {
   throw new Error(

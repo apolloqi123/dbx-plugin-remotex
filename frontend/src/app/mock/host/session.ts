@@ -57,6 +57,8 @@ function emitAutoAuthProgress(includeAgentFailure: boolean): void {
 }
 
 let disconnectEmitted = false;
+// Staged lifecycle protocols for home quick-connect sessions (connection/connect → connection/protocol).
+const quickConnectProtocols = new Map<string, string>();
 
 // ?err=disconnect 注入入口：open 与 attach 完成后都调用一次；全局单发，
 // 重连（再次 open/attach）后不再复发，与真实传输断开的单次语义一致。
@@ -89,9 +91,24 @@ export async function handleSessionInvoke(method: string, params: unknown): Prom
   // 对齐真实 sidecar 的 connection/protocol：lifecycle 把非 SSH 连接的协议暂存，
   // 已登记的 SSH 连接也回 "ssh"（宿主先推 connection/connect 再建 webview），只有
   // 宿主尚未推送该连接时才是空串。?proto=pending 模拟最后那种迟到场景。
+  if (method === "connection/connect") {
+    const input = (params ?? {}) as {
+      connection?: { id?: string; external_config?: { protocol?: string } };
+    };
+    const connectionId = typeof input.connection?.id === "string" ? input.connection.id : "";
+    const protocolRaw = input.connection?.external_config?.protocol;
+    const protocol = typeof protocolRaw === "string" && protocolRaw ? protocolRaw : "ssh";
+    if (connectionId) quickConnectProtocols.set(connectionId, protocol);
+    const recorded = ((window as unknown as { __dbxMockQuickConnects?: unknown[] }).__dbxMockQuickConnects ??= []);
+    recorded.push(params);
+    return { success: true };
+  }
   if (method === "connection/protocol") {
+    const input = (params ?? {}) as { connectionId?: string };
+    const requested = typeof input.connectionId === "string" ? input.connectionId : "";
+    const quick = requested ? quickConnectProtocols.get(requested) : undefined;
     const staged = protoFixture === "rdp" || protoFixture === "telnet" || protoFixture === "vnc" || protoFixture === "serial" ? protoFixture : "";
-    return { protocol: protoFixture === "pending" ? "" : staged || "ssh" };
+    return { protocol: protoFixture === "pending" ? "" : quick || staged || "ssh" };
   }
   // 工作台心跳：真实 sidecar 用它在宿主误发延迟拆除时续期；mock 只需应答成功。
   if (method === "ssh/session/alive") return { success: true };

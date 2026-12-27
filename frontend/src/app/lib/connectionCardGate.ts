@@ -7,6 +7,8 @@
  */
 export interface ConnectionCardGate {
   panelSurface: boolean;
+  /** No-session home page: never stack the connection card on the welcome screen. */
+  homeMode?: boolean;
   terminalState: "connecting" | "connected" | "disconnected" | "error";
   isLocalMode: boolean;
   localShellRestored: boolean;
@@ -21,6 +23,7 @@ export interface ConnectionCardGate {
 }
 
 export function shouldShowConnectionCard(gate: ConnectionCardGate): boolean {
+  if (gate.homeMode) return false;
   const deadState = gate.terminalState === "error" || gate.terminalState === "disconnected";
   // Without a panel surface the card is always the connection status surface;
   // with a panel (dock) only dead states need it.

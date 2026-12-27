@@ -64,6 +64,8 @@ if (fixtureParams.get("noanim") === "1") {
 // Connectionless local-terminal tab (HOST_PLUGIN_UI_SPEC §4/§7.1 passthrough): no
 // connectionId/connection. workbenchId/restored/surface are injected by the host (mock).
 export const localOnlyContext = fixtureParams.get("local") === "1";
+// ?home=1 opens the connectionless workbench home page (no connectionId, not local-terminal).
+export const homeFixture = fixtureParams.get("home") === "1";
 // ?proto=rdp 模拟宿主连接表单 protocol=rdp：RDP 连接级门控走查（工具条 SSH-only
 // 控件整类隐藏）。mock 的 rdp/start 夹具（见 mock/host/rdp.ts）会推桌面帧，可直连完成。
 export const protoFixture = fixtureParams.get("proto");
@@ -101,7 +103,13 @@ export const context = localOnlyContext
       restored: restoredFixture,
       surface: surfaceFixture,
     }
-  : {
+  : homeFixture
+    ? {
+        workbenchId: "visual-workbench",
+        restored: false,
+        surface: surfaceFixture,
+      }
+    : {
   connectionId: "visual-connection",
   workbenchId: "visual-workbench",
   restored: false,

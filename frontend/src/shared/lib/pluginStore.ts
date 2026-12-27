@@ -155,6 +155,8 @@ export const PLUGIN_STORE_KEYS: readonly string[] = [
   // 连接协议缓存（connectionProtocolCache）：恢复态标签在 sidecar 协议
   // 暂存迟到时仍能正确门控 VNC/RDP 右栏与 SSH 入口。
   "remotex-connection-protocols",
+  // 首页最近连接（homeConnections.ts 读写）：按 id 记录最近打开顺序。
+  "remotex-home-recent",
 ];
 
 export const pluginStore = createPluginKvStore([...PLUGIN_STORE_KEYS]);
