@@ -95,7 +95,10 @@ export function isLockKeyEvent(event: Pick<KeyboardEvent, "key" | "keyCode"> & {
     event.code === "ScrollLock" ||
     event.keyCode === 20 ||
     event.keyCode === 144 ||
-    event.keyCode === 145
+    event.keyCode === 145 ||
+    // WKWebView 可能把 Caps Lock 报成 macOS 虚拟键码 57（DOM 里 57 也是数字 9，
+    // 所以仅在 key 不是可打印 "9" 时当锁定键）。
+    (event.keyCode === 57 && event.key !== "9")
   );
 }
 

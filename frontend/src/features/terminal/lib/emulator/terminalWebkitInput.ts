@@ -75,7 +75,27 @@ function isLockKey(sample: WebkitKeydownSample): boolean {
     sample.code === "ScrollLock" ||
     sample.keyCode === 20 ||
     sample.keyCode === 144 ||
-    sample.keyCode === 145
+    sample.keyCode === 145 ||
+    // WKWebView can report Caps Lock with its macOS virtual key code 57
+    // instead of 20. DOM keyCode 57 is also the digit "9", so only treat it
+    // as Caps Lock when the key is not the printable "9".
+    (sample.keyCode === 57 && sample.key !== "9")
+  );
+}
+
+/**
+ * Pure modifier keydowns are ignored by xterm's CompositionHelper (it returns
+ * early only for 16/17/18 — Shift/Ctrl/Alt), so those may pass. Meta/OS are
+ * deliberately NOT in this list: xterm would finalize the composition on them.
+ */
+function isModifierKey(sample: WebkitKeydownSample): boolean {
+  return (
+    sample.keyCode === 16 ||
+    sample.keyCode === 17 ||
+    sample.keyCode === 18 ||
+    sample.key === "Shift" ||
+    sample.key === "Control" ||
+    sample.key === "Alt"
   );
 }
 
@@ -117,6 +137,23 @@ export function createWebkitInputController(): WebkitInputController {
       // post-commit settle window: xterm would finalize the composition early
       // and re-emit the half-typed pre-edit alongside the real commit.
       if (isLockKey(sample) && (composing || sample.at - compositionEndedAt <= POST_COMPOSITION_SUPPRESS_MS)) {
+        return "suppress";
+      }
+      // Any non-229, non-modifier keydown during an active composition must
+      // not reach xterm: its CompositionHelper.keydown() synchronously calls
+      // _finalizeComposition(false) on keydowns it doesn't recognize, sending
+      // the uncommitted pinyin pre-edit to the PTY, and compositionend then
+      // commits it again ("dock" -> "dockdock"). That happens for Caps Lock
+      // in any key shape (Unidentified/Process, keyCode 57/20), but also for
+      // F-keys, Esc, etc. Swallow it in capture phase without preventDefault.
+      if (composing && sample.keyCode !== 229 && !isModifierKey(sample)) {
+        return "suppress";
+      }
+      // Right after compositionEnd xterm's compositionend handler has a 0ms
+      // timer that reads the textarea to emit the committed text. A keydown
+      // in that window (e.g. Caps Lock's follow-up keydown) would cancel
+      // _isSendingComposition and emit the pre-edit synchronously instead.
+      if (!composing && sample.keyCode !== 229 && !isModifierKey(sample) && sample.at - compositionEndedAt <= COMPOSITION_SETTLE_MS) {
         return "suppress";
       }
       // keyCode=229 is always IME plumbing, even when the key name is

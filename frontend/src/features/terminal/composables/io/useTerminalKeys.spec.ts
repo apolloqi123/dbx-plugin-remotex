@@ -84,6 +84,12 @@ describe("terminal key handler lock keys (Caps Lock mid-composition)", () => {
     expect(isLockKeyEvent({ key: "NumLock", keyCode: 144 })).toBe(true);
     expect(isLockKeyEvent({ key: "ScrollLock", keyCode: 145 })).toBe(true);
     expect(isLockKeyEvent({ key: "Unidentified", keyCode: 0, code: "CapsLock" })).toBe(true);
+    // WKWebView reports Caps Lock with the macOS virtual key code 57.
+    expect(isLockKeyEvent({ key: "Unidentified", keyCode: 57 })).toBe(true);
+    expect(isLockKeyEvent({ key: "Process", keyCode: 57 })).toBe(true);
+    // DOM keyCode 57 is also the printable digit 9: only the digit key itself
+    // must stay a normal key.
+    expect(isLockKeyEvent({ key: "9", keyCode: 57 })).toBe(false);
     expect(isLockKeyEvent({ key: "Process", keyCode: 229 })).toBe(false);
     expect(isLockKeyEvent({ key: "a", keyCode: 65, code: "KeyA" })).toBe(false);
   });
@@ -117,5 +123,32 @@ describe("terminal key handler lock keys (Caps Lock mid-composition)", () => {
       isComposing: false,
     });
     expect(keys.handleTerminalKey(event)).toBe(false);
+  });
+
+  it("skips xterm for the real WKWebView Caps Lock shape (keyCode 57, empty code)", () => {
+    const { keys } = createKeys();
+    const { event, preventDefault, stopPropagation } = makeKeyboardEvent({
+      key: "Unidentified",
+      code: "",
+      keyCode: 57,
+      isComposing: true,
+    });
+    expect(keys.handleTerminalKey(event)).toBe(false);
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(stopPropagation).not.toHaveBeenCalled();
+
+    const process = makeKeyboardEvent({ key: "Process", code: "", keyCode: 57, isComposing: true });
+    expect(keys.handleTerminalKey(process.event)).toBe(false);
+  });
+
+  it("keeps the printable digit 9 routing normally (keyCode 57 collision)", () => {
+    const { keys } = createKeys();
+    // Outside composition / not IME plumbing: handleTerminalKey must not
+    // special-case it as a lock key. It falls through to the normal path.
+    expect(isLockKeyEvent({ key: "9", keyCode: 57 })).toBe(false);
+    const { event } = makeKeyboardEvent({ key: "9", code: "Digit9", keyCode: 57 });
+    // Normal key: handleTerminalKey returns true (let xterm handle) — not the
+    // false lock-key shortcut. A no-match shortcut returns true.
+    expect(keys.handleTerminalKey(event)).toBe(true);
   });
 });

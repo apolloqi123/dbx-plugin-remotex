@@ -168,16 +168,29 @@ describe("Caps Lock mid-composition regression", () => {
     expect(controller.keydown(keydown("n", 229, 10, true))).toBe("pass");
     expect(controller.input(input("n", 11, true))).toBeUndefined();
 
-    // xterm's CompositionHelper finalizes any unrecognised keydown (keyCode 20
-    // is special-cased upstream, but macOS WKWebView can report CapsLock as
-    // "Process"/keyCode 229 or with code "CapsLock" only).
+    // Every non-229 keydown during composition must be swallowed: xterm's
+    // CompositionHelper finalizes any keydown it doesn't recognise and sends
+    // the uncommitted pre-edit to the PTY. Covers the real WKWebView Caps Lock
+    // shapes (keyCode 57 with empty code, Process/Unidentified, code only) as
+    // well as any other stray key (F1, Escape, Meta ...).
     expect(controller.keydown(keydown("CapsLock", 20, 20, true))).toBe("suppress");
     expect(controller.keydown({ ...keydown("Unidentified", 57, 22, true), code: "CapsLock" })).toBe("suppress");
-    expect(controller.keydown({ ...keydown("Unidentified", 0, 23, true), code: "CapsLock" })).toBe("suppress");
+    expect(controller.keydown(keydown("Unidentified", 57, 23, true))).toBe("suppress");
+    expect(controller.keydown({ ...keydown("Unidentified", 0, 24, true), code: "CapsLock" })).toBe("suppress");
+    expect(controller.keydown(keydown("Process", 57, 25, true))).toBe("suppress");
+    expect(controller.keydown(keydown("F1", 112, 26, true))).toBe("suppress");
+    expect(controller.keydown(keydown("Escape", 27, 27, true))).toBe("suppress");
+    expect(controller.keydown(keydown("Meta", 91, 28, true))).toBe("suppress");
+    // Shift/Ctrl/Alt are safe to pass (xterm ignores them while composing).
+    expect(controller.keydown(keydown("Shift", 16, 29, true))).toBe("pass");
+
+    // Keyup of Caps Lock must not reach xterm or trigger a second commit; the
+    // fallback only intercepts keydown, and the controller ignores keyups.
+    expect(controller.keydown(keydown("Unidentified", 57, 30))).toBe("suppress");
 
     // Pre-edit stays in the textarea; the adapter never emits intermediate chars.
-    expect(controller.input(input("ni", 24, true))).toBeUndefined();
-    expect(controller.shouldSuppressXtermInput(25)).toBe(true);
+    expect(controller.input(input("ni", 31, true))).toBeUndefined();
+    expect(controller.shouldSuppressXtermInput(32)).toBe(true);
   });
 
   it("suppresses Caps Lock keydown in the post-commit window, then passes it", () => {
@@ -193,6 +206,33 @@ describe("Caps Lock mid-composition regression", () => {
 
     // Outside the window, lock keys go back to xterm's normal path.
     expect(controller.keydown(keydown("CapsLock", 20, 150))).toBe("pass");
+    expect(controller.keydown(keydown("Unidentified", 57, 151))).toBe("pass");
+  });
+
+  it("suppresses non-229 keydowns in the post-commit settle window", () => {
+    const controller = createWebkitInputController();
+    controller.compositionStart();
+    controller.compositionEnd(20);
+    // A keydown right after compositionend (before xterm's 0ms timer emits the
+    // commit) would cancel _isSendingComposition and finalize synchronously.
+    expect(controller.keydown(keydown("CapsLock", 20, 22))).toBe("suppress");
+    expect(controller.keydown(keydown("Unidentified", 57, 24))).toBe("suppress");
+    // After the settle window normal keys pass again.
+    expect(controller.keydown(keydown("F1", 112, 60))).toBe("pass");
+  });
+
+  it("treats keyCode 57 as Caps Lock unless it is the printable 9 key", () => {
+    const controller = createWebkitInputController();
+    controller.compositionStart();
+    expect(controller.keydown(keydown("Unidentified", 57, 10, true))).toBe("suppress");
+    expect(controller.keydown(keydown("9", 57, 11, true))).toBe("suppress"); // still composing
+    controller.compositionEnd(20);
+    // Outside composition, 57 with key "9" is a normal digit and passes.
+    expect(controller.keydown(keydown("9", 57, 200))).toBe("pass");
+    // Inside the post-commit window even "9" is swallowed.
+    controller.compositionStart();
+    controller.compositionEnd(300);
+    expect(controller.keydown(keydown("9", 57, 302))).toBe("suppress");
   });
 
   it("still emits a genuine IME commit exactly once after Caps Lock is pressed", () => {
