@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// AI 助手空对话欢迎页：顶部品牌区 + 三张建议卡片（图标 / 标题 / 描述 / 箭头），
-// 点击卡片发送完整提示词；窄面板工具条收缩规则由源码守卫。
+// AI 助手空对话欢迎页：居中细线图标 + 标题/副标题 + 三条轻描边建议（文字 + 细箭头），
+// 点击条目发送完整提示词；窄面板工具条收缩规则由源码守卫。
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
@@ -8,7 +8,15 @@ import AiAssistantPanel from "./AiAssistantPanel.vue";
 import { resetAiEntryIntro } from "../lib/onboarding";
 import { AI_GUIDE_STORE_KEY } from "../lib/panelStore";
 import { pluginStore } from "../../../shared/lib/pluginStore";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import composerSource from "./AiComposer.vue?raw";
+
+// happy-dom 下 import.meta.url 不是 file: 协议，按仓库的 frontend 工作目录读取样式源码。
+const emptyStateCss = readFileSync(
+  resolve(process.cwd(), "src/features/aiAssistant/components/aiEmptyState.css"),
+  "utf8",
+);
 
 const target = { sessionId: "s1", target: "ssh", readOnly: false, connectionId: "c1" } as const;
 
@@ -60,51 +68,57 @@ afterEach(() => {
 });
 
 describe("AiAssistantPanel empty state", () => {
-  it("renders the brand hero above the suggestion cards", async () => {
+  it("renders the centered hero (monitor icon, title, subtitle) above the suggestions", async () => {
     installMock();
     const wrapper = mountPanel();
     await flushPromises();
 
     const empty = wrapper.find(".ai-empty");
     expect(empty.exists()).toBe(true);
-    expect(empty.find(".ai-empty-kicker").text()).toBe("aiPanel.emptyKicker");
+    expect(empty.find(".ai-empty-emblem svg").exists()).toBe(true);
     expect(empty.find(".ai-empty-lead").text()).toBe("aiPanel.emptyTitle");
     expect(empty.find(".ai-empty-sub").text()).toBe("aiPanel.emptyBody");
-    expect(empty.find(".ai-empty-emblem svg").exists()).toBe(true);
-    expect(empty.find(".ai-empty-spark").exists()).toBe(true);
-    // 头部在建议区之前（靠上构图，不居中悬空）。
+    // 没有旧的机器人 / 星标 / kicker / 分区标题等装饰。
+    expect(empty.find(".ai-empty-kicker").exists()).toBe(false);
+    expect(empty.find(".ai-empty-spark").exists()).toBe(false);
+    expect(empty.find(".ai-suggestions-label").exists()).toBe(false);
+    // 头部在建议区之前。
     const hero = empty.find(".ai-empty-hero").element;
     const cards = empty.find(".ai-suggestions").element;
     expect(hero.compareDocumentPosition(cards) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     wrapper.unmount();
   });
 
-  it("shows three cards with icon, title, description and arrow", async () => {
+  it("shows three plain suggestion rows with text and a trailing arrow", async () => {
     installMock();
     const wrapper = mountPanel();
     await flushPromises();
 
-    expect(wrapper.find(".ai-suggestions-label").text()).toBe("aiPanel.suggestionsLabel");
-    const cards = wrapper.findAll(".ai-suggestion");
-    expect(cards).toHaveLength(3);
-    expect(cards.map((card) => card.classes().filter((name) => name.startsWith("is-")))).toEqual([
-      ["is-disk"],
-      ["is-services"],
-      ["is-ports"],
+    const rows = wrapper.findAll(".ai-suggestion");
+    expect(rows).toHaveLength(3);
+    expect(rows.map((row) => row.find(".ai-suggestion-text").text())).toEqual([
+      "aiPanel.suggestion.disk",
+      "aiPanel.suggestion.services",
+      "aiPanel.suggestion.ports",
     ]);
-    for (const card of cards) {
-      expect(card.find(".ai-suggestion-icon svg").exists()).toBe(true);
-      expect(card.find(".ai-suggestion-title").text()).not.toBe("");
-      expect(card.find(".ai-suggestion-desc").text()).not.toBe("");
-      expect(card.find(".ai-suggestion-arrow").exists()).toBe(true);
+    for (const row of rows) {
+      expect(row.find(".ai-suggestion-icon").exists()).toBe(false);
+      expect(row.find(".ai-suggestion-desc").exists()).toBe(false);
+      expect(row.find(".ai-suggestion-arrow").exists()).toBe(true);
     }
-    expect(cards[0].find(".ai-suggestion-title").text()).toBe("aiPanel.suggestion.diskTitle");
-    expect(cards[1].find(".ai-suggestion-desc").text()).toBe("aiPanel.suggestion.servicesDesc");
-    expect(cards[2].find(".ai-suggestion-title").text()).toBe("aiPanel.suggestion.portsTitle");
     wrapper.unmount();
   });
 
-  it("sends the full prompt of the clicked card and leaves the empty state", async () => {
+  it("uses the light outlined row style from the reference design", () => {
+    expect(emptyStateCss).toMatch(/\.ai-empty\s*\{[^}]*justify-content:\s*center/s);
+    expect(emptyStateCss).toMatch(/\.ai-suggestion\s*\{[^}]*background:\s*transparent/s);
+    expect(emptyStateCss).toMatch(/\.ai-suggestion\s*\{[^}]*border:\s*1px solid var\(--card-border\)/s);
+    expect(emptyStateCss).toMatch(/\.ai-suggestion\s*\{[^}]*font-weight:\s*400/s);
+    expect(emptyStateCss).not.toContain("var(--tone-");
+    expect(emptyStateCss).not.toContain("radial-gradient");
+  });
+
+  it("sends the full prompt of the clicked row and leaves the empty state", async () => {
     const prompts = installMock();
     const wrapper = mountPanel();
     await flushPromises();

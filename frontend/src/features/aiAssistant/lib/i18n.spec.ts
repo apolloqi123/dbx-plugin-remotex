@@ -6,7 +6,7 @@ import aiHistory from "../../../shared/lib/i18n/messages/supplemental/aiHistory"
 
 describe.each([
   ["aiPanel", aiPanel, 50],
-  ["aiPanelEmpty", aiPanelEmpty, 10],
+  ["aiPanelEmpty", aiPanelEmpty, 4],
   ["aiAgent", aiAgent, 30],
   ["aiHistory", aiHistory, 10],
 ])("%s translations", (_name, table, minimumKeys) => {
