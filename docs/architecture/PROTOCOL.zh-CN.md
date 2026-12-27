@@ -156,10 +156,13 @@
 | `rdp/set-clipboard` | 文本剪贴板写入 |
 | `rdp/clipboard-files/begin` `rdp/clipboard-files/chunk` `rdp/clipboard-files/commit` `rdp/clipboard-files/archive` `rdp/clipboard-files/status` `rdp/clipboard-files/read` `rdp/clipboard-files/download` `rdp/clipboard-files/clear` `rdp/clipboard-files/abort` | 文件剪贴板分块传输 |
 | `vnc/start` `vnc/close` `vnc/reconnect` `vnc/resize` `vnc/write` `vnc/input` `vnc/replay` `vnc/list` `vnc/set-clipboard` | VNC 会话生命周期、输入、回放、剪贴板 |
+| `vnc/set-read-only` | 切换 VNC 会话的只读（仅查看）模式：`sessionId` + `readOnly`（布尔）；开启时立即释放已按下的键并入队 ReleaseAll，之后 `vnc/input` 的键盘/指针/滚轮事件在 sidecar 边界被丢弃（ReleaseAll 仍放行），画面继续传输。返回 `{ sessionId, readOnly }` |
 
 `vnc/resize` 接受可选 `requestId`（数字）；sidecar 在 `vnc/desktop/resize` 中原样回显，前端据此把成功/失败归因到具体请求（自动匹配与手动分辨率可能目标尺寸相同）。
 
-`vnc/start` 可选 `username`：填写后 sidecar 使用 Apple Remote Desktop（RFB 安全类型 30）登录 macOS 账号，绕过纯 VNC 认证只会停留在登录窗口的问题；此时密码不再受 8 字节传统 VNC 限制。未填写时保持原有 VNC-Auth 行为。可选 `useStoredCredentials`（默认 `true`）：仅当目标 host 与连接记录一致时从 lifecycle 暂存凭据回填；VNC 弹窗路径显式传 `false`，避免用户改 host/清空账号后仍使用旧凭据。
+`vnc/start` 可选 `username`：填写后 sidecar 使用 Apple Remote Desktop（RFB 安全类型 30）登录 macOS 账号，绕过纯 VNC 认证只会停留在登录窗口的问题；此时密码不再受 8 字节传统 VNC 限制。未填写时保持原有 VNC-Auth 行为。可选 `useStoredCredentials`（默认 `true`）：仅当目标 host 与连接记录一致时从 lifecycle 暂存凭据回填；VNC 弹窗路径显式传 `false`，避免用户改 host/清空账号后仍使用旧凭据。可选 `readOnly`（默认 `false`）：以只读模式启动（等价于启动后调用 `vnc/set-read-only`），`vnc/start` 与 `vnc/list` 的结果均回显 `readOnly`。
+
+`rdp/start` 与 `rdp/resize` 支持可选 `scaleFactor`（DesktopScaleFactor 百分比，范围 100–500，缺省 100；`rdp/resize` 省略时沿用当前会话值）。用于缩放 Windows 桌面 UI 与逻辑分辨率，例如高 DPI 显示器下让桌面不再显得过小；`rdp/start`（含幂等重挂）、`rdp/resize` 与 `rdp/list` 的返回值均回显 `scaleFactor`。
 
 ### 文件传输服务
 
