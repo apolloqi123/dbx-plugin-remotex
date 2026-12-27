@@ -1,0 +1,196 @@
+/* 空对话欢迎页：贴近顶部排放（不再悬在大片空白正中），头部品牌标记 +
+   建议卡片网格；颜色全部取自宿主桥接令牌，深浅主题共用。 */
+.ai-empty {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 18px;
+  padding: clamp(20px, 7vh, 48px) 14px 20px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  container-type: inline-size;
+  background:
+    radial-gradient(360px 220px at 18% -60px, color-mix(in srgb, var(--primary) 12%, transparent), transparent 72%),
+    transparent;
+}
+.ai-empty-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.ai-empty-emblem {
+  position: relative;
+  display: inline-flex;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--primary) 34%, var(--border));
+  border-radius: 13px;
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--tone-blue) 26%, transparent), color-mix(in srgb, var(--tone-violet) 22%, transparent)),
+    var(--card-surface-raised);
+  color: var(--primary);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 14%),
+    0 12px 24px -16px color-mix(in srgb, var(--tone-blue) 75%, transparent);
+}
+.ai-empty-spark {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 17px;
+  height: 17px;
+  padding: 3px;
+  border: 1px solid color-mix(in srgb, var(--primary) 40%, var(--border));
+  border-radius: var(--radius-pill);
+  background: var(--background);
+  color: var(--tone-amber);
+}
+.ai-empty-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+.ai-empty-kicker {
+  margin: 1px 0 0;
+  color: var(--primary);
+  font-size: var(--text-2xs);
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+.ai-empty-lead {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+.ai-empty-sub {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+.ai-suggestions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+/* 宽面板：三张建议卡片并排，避免一列长条。 */
+@container (min-width: 620px) {
+  .ai-suggestions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.ai-suggestions-label {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 2px;
+  color: var(--muted-foreground);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+.ai-suggestions-label::after {
+  content: "";
+  min-width: 12px;
+  height: 1px;
+  flex: 1;
+  background: var(--card-border);
+}
+.ai-suggestion {
+  --tone: var(--tone-blue);
+  --tone-soft: var(--tone-blue-soft);
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--card-surface) 72%, transparent);
+  color: var(--foreground);
+  padding: 9px 10px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform var(--transition-fast),
+    border-color var(--transition-fast),
+    background var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+.ai-suggestion.is-disk {
+  --tone: var(--tone-amber);
+  --tone-soft: var(--tone-amber-soft);
+}
+.ai-suggestion.is-services {
+  --tone: var(--tone-rose);
+  --tone-soft: var(--tone-rose-soft);
+}
+.ai-suggestion.is-ports {
+  --tone: var(--tone-cyan);
+  --tone-soft: var(--tone-cyan-soft);
+}
+.ai-suggestion-icon {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--tone) 28%, var(--card-border));
+  border-radius: var(--radius-control);
+  background: var(--tone-soft);
+  color: var(--tone);
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.ai-suggestion-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+.ai-suggestion-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.ai-suggestion-desc {
+  color: var(--muted-foreground);
+  font-size: var(--text-2xs);
+  line-height: 1.4;
+}
+.ai-suggestion-arrow {
+  flex: 0 0 auto;
+  color: var(--muted-foreground);
+  opacity: 0.45;
+  transition: color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
+}
+.ai-suggestion:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--tone) 42%, var(--card-border));
+  background: var(--card-surface-raised);
+  box-shadow: var(--card-shadow);
+}
+.ai-suggestion:hover:not(:disabled) .ai-suggestion-icon {
+  background: color-mix(in srgb, var(--tone) 24%, transparent);
+}
+.ai-suggestion:hover:not(:disabled) .ai-suggestion-arrow {
+  color: var(--tone);
+  opacity: 1;
+  transform: translate(1px, -1px);
+}
+.ai-suggestion:disabled {
+  cursor: default;
+  opacity: 0.55;
+}

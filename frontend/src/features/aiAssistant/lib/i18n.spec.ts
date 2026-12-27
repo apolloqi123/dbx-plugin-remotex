@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import aiPanel from "../../../shared/lib/i18n/messages/supplemental/aiPanel";
+import aiPanelEmpty from "../../../shared/lib/i18n/messages/supplemental/aiPanelEmpty";
 import aiAgent from "../../../shared/lib/i18n/messages/supplemental/aiAgent";
 import aiHistory from "../../../shared/lib/i18n/messages/supplemental/aiHistory";
 
 describe.each([
   ["aiPanel", aiPanel, 50],
+  ["aiPanelEmpty", aiPanelEmpty, 10],
   ["aiAgent", aiAgent, 30],
   ["aiHistory", aiHistory, 10],
 ])("%s translations", (_name, table, minimumKeys) => {

@@ -8,6 +8,7 @@ import AiAgentConfigDialog from "./AiAgentConfigDialog.vue";
 import AiAgentMenu from "./AiAgentMenu.vue";
 import AiAgentModelMenu from "./AiAgentModelMenu.vue";
 import AiComposer from "./AiComposer.vue";
+import AiEmptyState from "./AiEmptyState.vue";
 import AiFilePicker from "./AiFilePicker.vue";
 import AiGuide from "./AiGuide.vue";
 import AiHistoryList from "./AiHistoryList.vue";
@@ -211,12 +212,6 @@ const targetLabel = computed(() => {
 
 const agentScopeLabel = computed(() => props.t("aiAgent.scope.local"));
 
-const suggestions = computed(() => [
-  { id: "disk", text: props.t("aiPanel.suggestion.disk") },
-  { id: "services", text: props.t("aiPanel.suggestion.services") },
-  { id: "ports", text: props.t("aiPanel.suggestion.ports") },
-]);
-
 function sendSuggestion(text: string) {
   void panel.send(text);
 }
@@ -405,23 +400,12 @@ onMounted(() => {
         @retry="(id) => panel.retry(id)"
       />
 
-      <div v-else class="ai-empty">
-        <span class="ai-empty-emblem"><Bot :size="18" /></span>
-        <p class="ai-empty-lead">{{ t("aiPanel.emptyTitle") }}</p>
-        <p class="ai-empty-sub">{{ t("aiPanel.emptyBody") }}</p>
-        <div class="ai-suggestions">
-          <button
-            v-for="suggestion in suggestions"
-            :key="suggestion.id"
-            class="ai-suggestion"
-            :disabled="!!disabledReason || panel.busy.value"
-            @click="sendSuggestion(suggestion.text)"
-          >
-            <Sparkles :size="11" />
-            <span>{{ suggestion.text }}</span>
-          </button>
-        </div>
-      </div>
+      <AiEmptyState
+        v-else
+        :t="t"
+        :disabled="!!disabledReason || panel.busy.value"
+        @pick="sendSuggestion"
+      />
 
       <div v-if="selectedAgent" class="ai-guidance is-info" role="note">
         <Info :size="13" />
@@ -472,7 +456,7 @@ onMounted(() => {
           <span class="ai-chip-label">@</span>
         </button>
         <button
-          class="ai-chip"
+          class="ai-chip ai-chip-compact"
           :title="t('aiComposer.tools.skills')"
           :aria-label="t('aiComposer.tools.skills')"
           :disabled="panel.busy.value"

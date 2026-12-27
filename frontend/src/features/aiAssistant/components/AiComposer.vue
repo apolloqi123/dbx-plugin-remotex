@@ -301,6 +301,8 @@ function onKeydown(event: KeyboardEvent) {
   flex-direction: column;
   gap: 5px;
   padding: 8px 10px 10px;
+  /* 按输入区自身宽度（而非视口）切换窄面板工具条形态。 */
+  container-type: inline-size;
 }
 .ai-composer-card {
   position: relative;
@@ -342,7 +344,7 @@ function onKeydown(event: KeyboardEvent) {
 .ai-composer-bar {
   display: flex;
   min-width: 0;
-  align-items: center;
+  align-items: flex-end;
   gap: 6px;
   justify-content: space-between;
 }
@@ -350,14 +352,15 @@ function onKeydown(event: KeyboardEvent) {
   display: flex;
   min-width: 0;
   flex: 1;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-  overflow: hidden;
 }
 .ai-composer-tools :deep(.ai-chip) {
   display: inline-flex;
   max-width: 100%;
   min-width: 0;
+  flex: 0 1 auto;
   align-items: center;
   gap: 5px;
   border: 0;
@@ -368,6 +371,35 @@ function onKeydown(event: KeyboardEvent) {
   font-size: 11px;
   line-height: 1;
   white-space: nowrap;
+}
+.ai-composer-tools :deep(.ai-chip > svg) {
+  flex: 0 0 auto;
+}
+/* 窄面板：次要选择器（技能 / Agent / 权限档）收成图标，title 仍带完整名称与说明；
+   模型选择器保留可读宽度并优先占满剩余空间，绝不把标签挤成只剩一个字。 */
+@container (max-width: 560px) {
+  .ai-composer-tools :deep(.ai-chip-compact .ai-chip-label) {
+    display: none;
+  }
+  .ai-composer-tools :deep(.ai-chip-compact) {
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+  .ai-composer-tools :deep(.ai-model-trigger) {
+    min-width: 88px;
+  }
+}
+@container (max-width: 380px) {
+  .ai-composer-tools :deep(.ai-model-trigger) {
+    flex: 1 1 96px;
+  }
+}
+/* 极窄面板：模型独占一行（排到图标之后），彻底避免模型名被截断。 */
+@container (max-width: 360px) {
+  .ai-composer-tools :deep(.ai-model-trigger) {
+    flex: 1 1 100%;
+    order: 10;
+  }
 }
 .ai-composer-tools :deep(.ai-chip:hover:not(:disabled)) {
   background: color-mix(in srgb, var(--foreground) 8%, transparent);

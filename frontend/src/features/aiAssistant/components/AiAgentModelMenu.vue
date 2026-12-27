@@ -93,11 +93,22 @@ const selected = computed(
   () => props.models.find((row) => row.id === props.selectedModelId) ?? null,
 );
 
+/** 触发按钮只显示模型名（提供方前缀与相邻的 Agent 触发器重复），完整名称放 title。 */
 const triggerLabel = computed(() => {
-  if (selected.value) return selected.value.name || selected.value.id;
-  if (props.selectedModelId) return props.selectedModelId;
+  const model = selected.value;
+  if (model) return labelOf(model, providerOf(model).name);
+  const id = props.selectedModelId;
+  if (id) {
+    const separator = id.indexOf(" / ");
+    return separator > 0 ? id.slice(separator + 3) : id;
+  }
   if (props.loading) return props.t("aiPanel.modelLoading");
   return props.t("aiPanel.modelEmpty");
+});
+
+const triggerTitle = computed(() => {
+  const model = selected.value;
+  return model ? model.name || model.id : triggerLabel.value;
 });
 
 function isCollapsed(key: string): boolean {
@@ -124,7 +135,8 @@ function choose(id: string) {
     <PopoverAnchor as-child>
       <button
         class="ai-chip ai-model-trigger"
-        :title="t('aiAgent.model.menuTitle')"
+        :title="`${t('aiAgent.model.menuTitle')} · ${triggerTitle}`"
+        :aria-label="`${t('aiAgent.model.menuTitle')}: ${triggerTitle}`"
         :aria-expanded="open"
         @pointerdown.stop
         @click.stop="open = !open"

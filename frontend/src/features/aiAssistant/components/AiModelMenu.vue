@@ -66,6 +66,16 @@ const triggerLabel = computed(() => {
   return props.t("aiPanel.modelEmpty");
 });
 
+/** 完整标题（提供方 / 模型），窄面板只显示模型名时由 title 补全。 */
+const triggerTitle = computed(() => {
+  const model = selected.value;
+  const provider = model?.name?.trim() ?? "";
+  if (provider && model && !triggerLabel.value.startsWith(provider)) {
+    return `${provider} / ${triggerLabel.value}`;
+  }
+  return triggerLabel.value;
+});
+
 const groups = computed<ModelGroup[]>(() => {
   const map = new Map<string, ModelGroup>();
   for (const provider of props.providers) {
@@ -164,7 +174,8 @@ function isSelected(row: AiModelChoice): boolean {
     <PopoverAnchor as-child>
       <button
         class="ai-chip ai-model-trigger"
-        :title="t('aiAgent.model.menuTitle')"
+        :title="`${t('aiAgent.model.menuTitle')} · ${triggerTitle}`"
+        :aria-label="`${t('aiAgent.model.menuTitle')}: ${triggerTitle}`"
         :aria-expanded="open"
         :disabled="!models.length && !providers.length && !loading && !selectedModelKey"
         @pointerdown.stop

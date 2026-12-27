@@ -82,9 +82,10 @@ function statusTooltip(entry: AiAgentEntry): string {
   <Popover :open="open" @update:open="(value: boolean) => (open = value)">
     <PopoverAnchor as-child>
       <button
-        class="ai-chip ai-agent-trigger"
+        class="ai-chip ai-chip-compact ai-agent-trigger"
         data-guide="agent"
-        :title="t('aiPanel.agent.menuTitle')"
+        :title="`${t('aiPanel.agent.menuTitle')} · ${triggerLabel}`"
+        :aria-label="t('aiPanel.agent.menuTitle')"
         :aria-expanded="open"
         @pointerdown.stop
         @click.stop="open = !open"

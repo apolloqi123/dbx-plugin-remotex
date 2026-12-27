@@ -42,10 +42,11 @@ function choose(mode: AiPermissionMode) {
   <Popover :open="open" @update:open="(value: boolean) => (open = value)">
     <PopoverAnchor as-child>
       <button
-        class="ai-chip ai-mode-trigger"
+        class="ai-chip ai-mode-trigger ai-chip-compact"
         data-guide="mode"
         :class="triggerClass"
-        :title="readOnly ? t('aiPanel.modeHint.readonly') : t('aiPanel.modeLabel')"
+        :title="`${t(`aiPanel.mode.${effectiveMode}`)} · ${readOnly ? t('aiPanel.modeHint.readonly') : t('aiPanel.modeHint.' + effectiveMode)}`"
+        :aria-label="`${t('aiPanel.modeLabel')}: ${t(`aiPanel.mode.${effectiveMode}`)}`"
         :aria-expanded="open"
         :disabled="readOnly || disabled"
         @pointerdown.stop

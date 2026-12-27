@@ -36,6 +36,7 @@ import x11 from "./messages/supplemental/x11";
 import startupCommands from "./messages/supplemental/startupCommands";
 import otpPanel from "./messages/supplemental/otpPanel";
 import aiPanel from "./messages/supplemental/aiPanel";
+import aiPanelEmpty from "./messages/supplemental/aiPanelEmpty";
 import aiAgent from "./messages/supplemental/aiAgent";
 import aiHistory from "./messages/supplemental/aiHistory";
 import aiComposer from "./messages/supplemental/aiComposer";
@@ -113,6 +114,7 @@ x11,
 startupCommands,
 otpPanel,
 aiPanel,
+aiPanelEmpty,
 aiAgent,
 aiHistory,
 aiComposer,
