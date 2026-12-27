@@ -21,6 +21,8 @@ export interface HistoryPanelEntry {
   ts: number | null;
   durationMs: number | null;
   exitCode: number | null;
+  /** 累计执行次数（对标 motty Entry.Count）；未知时缺省。 */
+  count?: number;
 }
 
 /** 给过滤后的命令列表补时间戳与元数据（Warp 式右侧相对时间 + 时长/退出码）。 */
@@ -28,10 +30,14 @@ export function decorateHistoryEntries(
   commands: readonly string[],
   times: Readonly<Record<string, number>>,
   meta: Readonly<Record<string, HistoryMetaRow>> = {},
+  counts: Readonly<Record<string, number>> = {},
 ): HistoryPanelEntry[] {
   return commands.map((command) => {
     const row = meta[command];
-    return { command, ts: times[command] ?? null, durationMs: row?.durationMs ?? null, exitCode: row?.exitCode ?? null };
+    const count = counts[command] ?? 0;
+    return count > 0
+      ? { command, ts: times[command] ?? null, durationMs: row?.durationMs ?? null, exitCode: row?.exitCode ?? null, count }
+      : { command, ts: times[command] ?? null, durationMs: row?.durationMs ?? null, exitCode: row?.exitCode ?? null };
   });
 }
 
@@ -225,12 +231,17 @@ export function chooseHistoryPanelPlacement(
  * 底部,初始高亮即它);无命中或 query 超出检索长度门时退化为大小写不敏感
  * 子串过滤,同样保持旧上新下。
  */
-export function filterHistoryEntries(history: readonly string[], query: string, limit = HISTORY_PANEL_LIMIT): string[] {
+export function filterHistoryEntries(
+  history: readonly string[],
+  query: string,
+  limit = HISTORY_PANEL_LIMIT,
+  counts: Readonly<Record<string, number>> = {},
+): string[] {
   const max = Math.max(0, limit);
   const trimmed = query.trim();
   if (!trimmed) return history.slice(0, max).reverse();
   if (commandSuggestionQueryAcceptable(trimmed, 1, SEARCH_COMMANDS_DEFAULTS.maxLength)) {
-    const ranked = searchCommands(trimmed, { history, quickCommands: [] }, { limit: max, minLength: 1 });
+    const ranked = searchCommands(trimmed, { history, quickCommands: [], historyCounts: counts }, { limit: max, minLength: 1 });
     if (ranked.length) return ranked.map((row) => row.command).reverse();
   }
   const needle = trimmed.toLowerCase();

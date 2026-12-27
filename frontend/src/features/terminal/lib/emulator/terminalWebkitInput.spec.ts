@@ -128,3 +128,34 @@ describe("macOS WebKit terminal input fallback", () => {
     expect(isMacWebkitInputFallbackRequired("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe(false);
   });
 });
+
+describe("IME commit duplication regression (dockdock)", () => {
+  it("suppresses keyCode=229 keydown with a non-letter Process key after compositionEnd", () => {
+    const controller = createWebkitInputController();
+    controller.compositionStart();
+    for (const ch of "dock") expect(controller.keydown(keydown(ch, 229, 10, true))).toBe("pass");
+    controller.compositionEnd(20);
+
+    // Browser delivers a Process/Unidentified keydown after the commit; xterm
+    // would arm _handleAnyTextareaChanges on it and re-emit the textarea value.
+    const processKey = { ...keydown("Process", 229, 40), isComposing: false };
+    expect(controller.keydown(processKey)).toBe("suppress");
+    // No duplicate insertText is emitted either.
+    expect(controller.input(input("d", 45))).toBeUndefined();
+    expect(controller.input(input("o", 46))).toBeUndefined();
+  });
+
+  it("keeps suppressing xterm input during an active composition", () => {
+    const controller = createWebkitInputController();
+    controller.compositionStart();
+    expect(controller.shouldSuppressXtermInput(30)).toBe(true);
+  });
+
+  it("only allows textarea clearing after xterm's post-composition timer has run", () => {
+    const controller = createWebkitInputController();
+    controller.compositionStart();
+    controller.compositionEnd(20);
+    expect(controller.isPastCompositionSettle(21)).toBe(false);
+    expect(controller.isPastCompositionSettle(40)).toBe(true);
+  });
+});

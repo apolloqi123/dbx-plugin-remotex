@@ -15,6 +15,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SPLIT_DEFAULT_COLS, SPLIT_DEFAULT_ROWS } from "../../lib/behavior/terminalSplit";
+import { installMacWebkitInputFallback } from "../../lib/emulator/terminalWebkitInput";
 
 export interface SplitTerminalRendererOptions {
   /** xterm mount point inside the pane body. */
@@ -47,6 +48,7 @@ export function useSplitTerminalRenderer(options: SplitTerminalRendererOptions) 
   let unicode11: Unicode11Addon | undefined;
   let webLinks: WebLinksAddon | undefined;
   let dataDisposable: { dispose(): void } | undefined;
+  let webkitFallbackDisposable: (() => void) | undefined;
   let resizeObserver: ResizeObserver | undefined;
   let fitTimer = 0;
   let disposed = false;
@@ -105,6 +107,9 @@ export function useSplitTerminalRenderer(options: SplitTerminalRendererOptions) 
       return true;
     });
     dataDisposable = terminal.onData(options.onData);
+    // Split panes share the same IME quirk as the main terminal on macOS
+    // WKWebView: install the same fallback so CJK commits are never doubled.
+    webkitFallbackDisposable = installMacWebkitInputFallback({ terminal, onData: options.onData });
     selectionDisposable = terminal.onSelectionChange(() => syncSelection());
   }
 
@@ -219,6 +224,8 @@ export function useSplitTerminalRenderer(options: SplitTerminalRendererOptions) 
     resizeObserver = undefined;
     dataDisposable?.dispose();
     dataDisposable = undefined;
+    webkitFallbackDisposable?.();
+    webkitFallbackDisposable = undefined;
     selectionDisposable?.dispose();
     selectionDisposable = undefined;
     onDetach();

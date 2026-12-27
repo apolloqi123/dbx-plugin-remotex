@@ -12,6 +12,10 @@ import {
   sanitizeCommandHistoryLimit,
   stripTruncatedShellHead,
   trimCommandHistoryBuckets,
+  pruneHistoryCountsBuckets,
+  recordHistoryCount,
+  sanitizeHistoryCountsBuckets,
+  trimHistoryCountsBuckets,
 } from "../../lib/panels/commandHistory";
 import {
   persistableHistoryMetaBuckets,
@@ -33,9 +37,11 @@ const HISTORY_SCOPE_SERIAL = "serial";
 const COMMAND_HISTORY_KEY = "ssh-command-history";
 const COMMAND_HISTORY_TIMES_KEY = "ssh-command-history-times";
 const COMMAND_HISTORY_META_KEY = "ssh-command-history-meta";
+const COMMAND_HISTORY_COUNTS_KEY = "ssh-command-history-counts";
 const EMPTY_HISTORY_RING: string[] = [];
 const EMPTY_HISTORY_TIMES: Record<string, number> = {};
 const EMPTY_HISTORY_META: Record<string, HistoryMetaRow> = {};
+const EMPTY_HISTORY_COUNTS: Record<string, number> = {};
 // 远端历史导入尚未成功时(首次拉取赶上会话未就绪/超时),面板下次打开会再试
 // 一次;loadRemoteShellHistory 按会话去重,成功过即跳过。
 const REMOTE_HISTORY_FETCH_LIMIT = 500;
@@ -83,9 +89,19 @@ export function useCommandHistory(options: {
     }
   }
 
+  function loadCommandHistoryCountsBuckets(): Record<string, Record<string, number>> {
+    try {
+      return sanitizeHistoryCountsBuckets(JSON.parse(pluginStore.getItem(COMMAND_HISTORY_COUNTS_KEY) || "null"), { legacyScope: HISTORY_SCOPE_LOCAL }, commandHistoryLimit.value);
+    } catch {
+      return {};
+    }
+  }
+
   const historyBuckets = ref<Record<string, string[]>>(loadCommandHistoryBuckets());
   const historyTimeBuckets = ref<Record<string, Record<string, number>>>(loadCommandHistoryTimesBuckets());
   const historyMetaBuckets = ref<Record<string, Record<string, HistoryMetaRow>>>(loadCommandHistoryMetaBuckets());
+  // 频次表：命令 → 累计执行次数（对标 motty Entry.Count），建议/历史面板排序用。
+  const historyCountBuckets = ref<Record<string, Record<string, number>>>(loadCommandHistoryCountsBuckets());
   // 当前作用域的活跃视图（可写 computed）：采集/清空/回填照旧写这三个名字，
   // 落点即当前连接的桶；缺桶时返回稳定空对象，避免消费方被新引用反复触发。
   const commandHistory = computed<string[]>({
@@ -109,6 +125,13 @@ export function useCommandHistory(options: {
       historyMetaBuckets.value = { ...historyMetaBuckets.value, [historyScope.value]: next };
     },
   });
+  // 频次视图（当前作用域）：建议/面板排序与右侧次数徽标用。
+  const commandHistoryCounts = computed<Record<string, number>>({
+    get: () => historyCountBuckets.value[historyScope.value] ?? EMPTY_HISTORY_COUNTS,
+    set: (next) => {
+      historyCountBuckets.value = { ...historyCountBuckets.value, [historyScope.value]: next };
+    },
+  });
   // 命令历史浏览态（命令弹窗 ↑↓）；index 为 -1 表示未在浏览历史，作用域切换时作废。
   const commandHistoryIndex = ref(-1);
   const commandHistoryBackup = ref("");
@@ -121,9 +144,11 @@ export function useCommandHistory(options: {
     // 收紧立即生效：各桶裁到新上限（最新在前，裁最旧），times/meta 以命令环
     // 为准的修剪在随后 persist 中自然跟进。
     historyBuckets.value = trimCommandHistoryBuckets(historyBuckets.value, limit);
+    historyCountBuckets.value = trimHistoryCountsBuckets(historyCountBuckets.value, historyBuckets.value);
     persistCommandHistory();
     persistCommandHistoryTimes();
     persistCommandHistoryMeta();
+    persistCommandHistoryCounts();
   }
 
   function persistCommandHistory() {
@@ -151,6 +176,14 @@ export function useCommandHistory(options: {
     }
   }
 
+  function persistCommandHistoryCounts() {
+    try {
+      pluginStore.setItem(COMMAND_HISTORY_COUNTS_KEY, JSON.stringify(pruneHistoryCountsBuckets(historyCountBuckets.value, historyBuckets.value)));
+    } catch {
+      // 存储不可用时频次仅保留在内存中。
+    }
+  }
+
   /**
    * 终端命令历史的统一采集口：命令环 + 执行时间映射同步推进、一并持久化。
    * 五个采集点（trackPendingInput 回车行兜底 / OSC 633 E 帧 / 命令弹窗
@@ -161,8 +194,10 @@ export function useCommandHistory(options: {
     // 时间/元数据映射与命令环同容量（设置可配 10..1000）：固定 100 会让
     // 调大环上限后第 101 条起的老命令丢相对时间/时长/退出码列。
     commandHistoryTimes.value = recordHistoryTime(commandHistoryTimes.value, command, Date.now(), commandHistoryLimit.value);
+    commandHistoryCounts.value = recordHistoryCount(commandHistoryCounts.value, command);
     persistCommandHistory();
     persistCommandHistoryTimes();
+    persistCommandHistoryCounts();
   }
 
   /** OSC 633 D 帧归档：命令 → {时长, 退出码}，合并写（两值分帧到达），随
@@ -258,6 +293,7 @@ export function useCommandHistory(options: {
     commandHistory,
     commandHistoryTimes,
     commandHistoryMeta,
+    commandHistoryCounts,
     commandHistoryIndex,
     commandHistoryBackup,
     persistCommandHistory,

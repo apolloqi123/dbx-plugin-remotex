@@ -42,9 +42,16 @@
 
 /* 批量发送命令条（Electerm quick-command bar 风格）：工作区底部独立一行，
    不覆盖终端内容；上下分屏时位于下屏终端之下（FitAddon 随高度变化重排）。 */
-.terminal-pane.marker-visible .terminal-host { inset: 0 0 24px 0; }
-/* 命令标记状态条可见时，传输横幅上移避免叠压（终端同样装了 633 标记） */
-.terminal-pane.marker-visible .zmodem-status { bottom: 28px; }
+/* 命令标记状态条现在是终端底部独立布局行（见 local-shell.css），宿主
+   flex 高度自动让位；传输横幅同样改为布局行，不再需要绝对定位偏移。 */
+.terminal-pane > .zmodem-status { position: relative; right: auto; bottom: auto; left: auto; flex: 0 0 auto; z-index: 3; margin: 4px 8px; }
+/* 底部独立行（命令状态条/AI 修复条）出现时，锚点不可测的兜底浮层上移让位；
+   指标带与状态条同排时给状态条右侧留出空间，避免修复按钮被盖住。 */
+.terminal-pane.marker-visible .terminal-prompt-hints.anchor-fallback,
+.terminal-pane.marker-visible .terminal-history-panel.anchor-fallback,
+.terminal-pane.ai-fix-visible .terminal-prompt-hints.anchor-fallback,
+.terminal-pane.ai-fix-visible .terminal-history-panel.anchor-fallback { bottom: 36px; }
+.terminal-pane:has(.panel-metrics-footer) .terminal-command-marker { padding-right: 150px; }
 .batch-bar { position: relative; z-index: 5; display: flex; flex: 0 0 auto; align-items: center; gap: 6px; border-top: 1px solid var(--border); padding: 4px 8px; background: var(--background); }
 .batch-bar-targets { display: inline-flex; flex: 0 1 auto; min-width: 0; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; background: var(--background); color: var(--foreground); font-size: 11px; cursor: pointer; white-space: nowrap; }
 .batch-bar-targets:hover { background: color-mix(in srgb, var(--muted) 55%, transparent); }

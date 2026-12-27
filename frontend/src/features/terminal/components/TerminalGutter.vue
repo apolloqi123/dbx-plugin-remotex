@@ -8,12 +8,14 @@
 import { onBeforeUnmount, ref, watch } from "vue";
 import type { GutterRow } from "../lib/appearance/terminalGutter";
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   /** 已算好的 gutter 行（像素 top 与终端画布对齐）。 */
   rows: GutterRow[];
   /** gutter 宽（px），与 App.vue 下发的 --dbx-gutter-width 同值。 */
   width: number;
-}>();
+  /** 底部让位（px）：状态条/修复条等独立行出现时收缩 gutter 高度。 */
+  bottomInset?: number;
+}>(), { bottomInset: 0 });
 
 const renderedRows = ref<GutterRow[]>([]);
 let frameId = 0;
@@ -37,7 +39,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="terminal-gutter" :style="{ width: `${width}px` }" aria-hidden="true">
+  <div class="terminal-gutter" :style="{ width: `${width}px`, bottom: `${bottomInset}px` }" aria-hidden="true">
     <span v-for="row in renderedRows" :key="row.top" class="terminal-gutter-row mono" :style="{ top: `${row.top}px` }">{{ row.text }}</span>
   </div>
 </template>
@@ -47,7 +49,8 @@ onBeforeUnmount(() => {
   position: absolute;
   z-index: 1; /* 终端宿主 z-index: 0，浮层 z-index: 2——gutter 夹在中间。 */
   top: 0;
-  bottom: 0;
+  /* 底部不压住状态条/传输行：gutter 只覆盖终端宿主区域。 */
+  bottom: var(--terminal-gutter-bottom, 0px);
   left: 0;
   overflow: hidden;
   pointer-events: none;

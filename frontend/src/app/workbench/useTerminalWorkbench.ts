@@ -14,7 +14,7 @@ const TERMINAL_KEYS = [
   "batchSessionLabel", "batchSummary", "batchTargets", "beginAiCommand", "browseBatchHistoryUp",
   "cancelConnect", "cancelReconnect", "cancelTrzszTransfer", "chooseTrzszUpload",
   "clearFixRecommendation", "clearTerminal", "clearTerminalSearch", "clipboardDeps", "closeHistoryPanel",
-  "closePane", "closeQuickSelect",   "commandHistory", "commandHistoryBackup", "commandHistoryIndex", "commandHistoryLimit", "commandHistoryMeta",
+  "closePane", "closeQuickSelect",   "commandHistory", "commandHistoryBackup", "commandHistoryIndex", "commandHistoryLimit", "commandHistoryMeta", "commandHistoryCounts",
   "commandHistoryTimes", "commandMarker", "commandMarkerDetails", "commandMarkerElapsed", "commandMarkerParser",
   "commandRunning",   "compiledHighlightRules", "completionActiveIndex", "completionAnchor", "completionController", "completionItems",
   "completionLoading", "completionOpen", "confirmBatchBarSave", "connectCardReconnectNow", "connectLogEntries",

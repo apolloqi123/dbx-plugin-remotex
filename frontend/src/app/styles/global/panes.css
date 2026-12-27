@@ -144,7 +144,10 @@
    decoration，xterm.css 里 z-index 高达 10）会被关在里面，否则高亮装饰层
    会穿透 z-index: 2 的 .terminal-overlay——连接/成功动画期间 replay 写入的
    内容其高亮块（如 Last login 的 IP）会浮到卡片遮罩之上。 */
-.terminal-host { position: absolute; z-index: 0; inset: 0; background: var(--ssh-terminal-background); }
+/* 终端宿主作为纵向 flex 主体参与布局（不再绝对定位铺满 pane）：底部命令
+   状态条/AI 修复条/传输横幅等独立行占位后，宿主高度自然收缩，FitAddon
+   按真实可视高度重排行数，最后一行与光标行永远不会被底栏盖住。 */
+.terminal-host { position: relative; z-index: 0; flex: 1 1 auto; min-height: 0; width: 100%; background: var(--ssh-terminal-background); }
 /* 终端响铃的视觉提示（对标 Tabby「Terminal → Sound」bell = visual，默认 off）：
    走 ::after 覆盖层而非宿主自身的 outline / box-shadow —— 宿主背景已被 xterm 画布
    铺满，只有独立伪元素能稳定压在最上层。强调色用 --primary：深浅两套终端配色下

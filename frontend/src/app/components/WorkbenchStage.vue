@@ -39,7 +39,8 @@ const props = defineProps<{
   terminalDiagVisible: boolean;
   terminalDiag: { keys: number; sends: number; acks: number; errors: number; swallowed: number };
   aiFixBar: { command: string; exitCode: number } | null;
-  aiFixBarStyle: Record<string, string> | undefined;
+  /** @deprecated 修复条已并入底部状态条，保留字段兼容旧调用。 */
+  aiFixBarStyle?: Record<string, string> | undefined;
   isRdpConnection: boolean;
   isVncConnection: boolean;
   localUiMode: boolean;
@@ -71,6 +72,9 @@ const { t } = props;
 const terminalHost = ref<HTMLElement>();
 defineExpose({ terminalHost });
 
+/** gutter 底边让位：状态条/修复条/传输行占用底部时，gutter 只覆盖终端宿主。 */
+const gutterBottomInset = computed(() => (props.commandMarker.installed ? 27 : 0) + (props.aiFixBar && !props.commandMarker.installed ? 29 : 0));
+
 const paneClass = computed(() => ({
   "drag-active": props.terminalDragActive,
   "marker-visible": props.commandMarker.installed,
@@ -91,7 +95,7 @@ const paneClass = computed(() => ({
     <!-- P1-3 行号/时间戳 gutter：绝对定位覆盖左缘 padding 环带（z-index 1，
          低于浮层 z-index 2），xterm 左 padding 随 --dbx-gutter-width 加宽，
          不遮文本；drop-overlay/搜索面板/诊断浮层定位不受影响。 -->
-    <TerminalGutter v-if="gutterVisible" :rows="gutterRows" :width="gutterWidth" />
+    <TerminalGutter v-if="gutterVisible" :rows="gutterRows" :width="gutterWidth" :bottom-inset="gutterBottomInset" />
     <div ref="terminalHost" class="terminal-host" :class="{ 'bell-flash': terminalBellFlash }" @mousedown.middle="emit('middle-click', $event)" />
     <!-- VNC/RDP 画布（App 仍持有 surface ref 与输入接线）。 -->
     <slot name="surfaces" />
@@ -105,15 +109,6 @@ const paneClass = computed(() => ({
     </div>
     <!-- 光标锚点浮层（提示引导条/补全/ghost/AI 搜索）与搜索面板等仍由 App 持有。 -->
     <slot name="cursor" />
-    <!-- 失败命令修复条（Warp Fix-with-AI 同位）：非弹窗不抢焦点，贴触发光标
-         行顶；新命令开始/Esc 关闭/会话切换即消失。「用 AI 修复」首次发送过
-         快照预览确认，输出已截断+脱敏（prepareAiOutputSnapshot）。 -->
-    <div v-if="aiFixBar" class="terminal-ai-fix mono" :style="aiFixBarStyle" role="status">
-      <span class="terminal-ai-fix-exit">✗ {{ aiFixBar.exitCode }}</span>
-      <span class="terminal-ai-fix-command">{{ aiFixBar.command }}</span>
-      <button type="button" class="terminal-ai-fix-btn" @click="emit('fix-with-ai')">{{ t("aiFix.barAction") }}</button>
-      <button type="button" class="terminal-ai-fix-close" :title="t('aiFix.barClose')" :aria-label="t('aiFix.barClose')" @click="emit('dismiss-fix')">✕</button>
-    </div>
     <div v-if="!isRdpConnection && !isVncConnection && !localUiMode && (terminalDragActive || (dragActive && !sftpViewVisible))" class="drop-overlay"><FileUp /><strong>{{ t("terminalDrop.hint") }}</strong></div>
     <slot name="panels" />
     <!-- 连接/本地/协议状态层与传输/回放层：组件由 App 装配，插槽仅保序。 -->
@@ -128,6 +123,20 @@ const paneClass = computed(() => ({
       <span v-else-if="commandMarker.exitCode !== null" class="marker-text">{{ t("terminalCommand.finished", { code: commandMarker.exitCode, duration: formatCommandDuration(commandMarker.durationMs) }) }}</span>
       <span v-else class="marker-text">{{ t("terminalCommand.hint") }}</span>
       <span v-if="commandMarker.cwd" class="marker-cwd mono">{{ commandMarker.cwd }}</span>
+      <!-- 失败命令的 AI 排查入口直接并入底部状态条：不再以浮层盖住终端输出
+           （修复条从终端正文区移除，终端宿主高度已为整条状态条让位）。 -->
+      <span v-if="aiFixBar" class="marker-ai-fix">
+        <button type="button" class="terminal-ai-fix-btn" @click.stop="emit('fix-with-ai')">{{ t("aiFix.barAction") }}</button>
+        <button type="button" class="terminal-ai-fix-close" :title="t('aiFix.barClose')" :aria-label="t('aiFix.barClose')" @click.stop="emit('dismiss-fix')">✕</button>
+      </span>
+    </div>
+    <!-- 极少数没有 633 标记条但仍有失败命令修复条的会话：作为独立布局行
+         占位，不使用绝对定位，保证不覆盖终端内容。 -->
+    <div v-else-if="aiFixBar" class="terminal-ai-fix mono" role="status">
+      <span class="terminal-ai-fix-exit">✗ {{ aiFixBar.exitCode }}</span>
+      <span class="terminal-ai-fix-command">{{ aiFixBar.command }}</span>
+      <button type="button" class="terminal-ai-fix-btn" @click="emit('fix-with-ai')">{{ t("aiFix.barAction") }}</button>
+      <button type="button" class="terminal-ai-fix-close" :title="t('aiFix.barClose')" :aria-label="t('aiFix.barClose')" @click="emit('dismiss-fix')">✕</button>
     </div>
     <!-- 右下角系统信息带：贴终端底部、与命令状态条同一行右端；数据不可用时降级带。 -->
     <div v-if="panelMetricsVisible || panelMetricsFailed" class="panel-metrics-footer">
@@ -201,12 +210,11 @@ const paneClass = computed(() => ({
   box-shadow: var(--shadow-sm, 0 1px 3px rgb(0 0 0 / 0.25));
   pointer-events: none;
 }
-/* 失败命令修复条（Warp Fix-with-AI 同位）：单行非弹窗，贴触发光标行顶。 */
+/* 失败命令修复条：作为终端底部独立布局行（占位而非覆盖正文），与标记条同款。 */
 .terminal-ai-fix {
-  position: absolute;
-  right: 8px;
-  left: 8px;
-  z-index: 8;
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -262,8 +270,9 @@ const paneClass = computed(() => ({
 .terminal-ai-fix-close:hover {
   color: var(--popover-foreground);
 }
-/* AI 终端同步执行：执行横幅（终端底部，避开命令标记条） */
-.agent-run-banner { position: absolute; z-index: 3; right: 8px; bottom: 36px; left: 8px; display: flex; align-items: center; gap: 8px; border: 1px solid color-mix(in srgb, var(--primary) 40%, var(--border)); border-radius: var(--radius); padding: 6px 8px; background: color-mix(in srgb, var(--background) 92%, transparent); box-shadow: 0 4px 14px color-mix(in srgb, #000 18%, transparent); font-size: 11px; }
+.marker-ai-fix { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+/* AI 终端同步执行：执行横幅作为独立布局行占位（不浮在终端正文之上）。 */
+.agent-run-banner { position: relative; flex: 0 0 auto; z-index: 3; display: flex; align-items: center; gap: 8px; border: 1px solid color-mix(in srgb, var(--primary) 40%, var(--border)); border-radius: var(--radius); padding: 6px 8px; margin: 4px 8px; background: color-mix(in srgb, var(--background) 92%, transparent); box-shadow: 0 4px 14px color-mix(in srgb, #000 18%, transparent); font-size: 11px; }
 .agent-run-banner svg { width: 14px; height: 14px; flex: 0 0 14px; }
 .agent-run-text { flex: 0 0 auto; color: var(--foreground); }
 .agent-run-command { min-width: 0; flex: 1; overflow: hidden; color: var(--muted-foreground); text-overflow: ellipsis; white-space: nowrap; }

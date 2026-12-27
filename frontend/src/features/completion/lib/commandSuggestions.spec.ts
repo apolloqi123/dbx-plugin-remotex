@@ -149,3 +149,35 @@ describe("resolveSuggestionTabKey (issue #138 Tab semantics)", () => {
     expect(resolveSuggestionTabKey("kubectl get pods", "git status", true)).toBe("fill");
   });
 });
+
+describe("frequency-weighted history ranking", () => {
+  it("prefers frequently used history commands on equal relevance", () => {
+    const results = searchCommands("git", {
+      history: ["git pull", "git status"],
+      quickCommands: [],
+      historyCounts: { "git status": 40 },
+    });
+    expect(results[0].command).toBe("git status");
+    expect(results[0].score).toBeGreaterThan(results[1].score);
+  });
+
+  it("never lets frequency override a stronger exact prefix match", () => {
+    const results = searchCommands("git status", {
+      history: ["git status", "git stash status"],
+      quickCommands: [],
+      historyCounts: { "git stash status": 500 },
+    });
+    expect(results[0].command).toBe("git status");
+  });
+
+  it("caps frequency boost so a noisy command cannot dominate forever", () => {
+    const results = searchCommands("git", {
+      history: ["git pull", "git push"],
+      quickCommands: [],
+      historyCounts: { "git pull": 100000 },
+    });
+    const boosted = results.find((r) => r.command === "git pull")!;
+    const plain = results.find((r) => r.command === "git push")!;
+    expect(boosted.score - plain.score).toBeLessThanOrEqual(16);
+  });
+});

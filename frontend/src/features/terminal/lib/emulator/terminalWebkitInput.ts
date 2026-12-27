@@ -38,6 +38,8 @@ export interface WebkitInputController {
    * double-emission after a CJK IME commit.
    */
   shouldSuppressXtermInput(at: number): boolean;
+  /** False until xterm's post-composition 0ms timer has had time to read the textarea. */
+  isPastCompositionSettle(at: number): boolean;
 }
 
 const NORMAL_KEYDOWN_WINDOW_MS = 150;
@@ -84,22 +86,28 @@ export function createWebkitInputController(): WebkitInputController {
 
   return {
     keydown(sample) {
-      const key = directKey(sample);
-      if (!key || composing) {
-        // Even while composing, remember keyCode=229 so we can tell apart
-        // post-commit IME inserts from genuine keystrokes after the switch.
-        if (composing && sample.keyCode === 229) imeKeydownDuringComposition = true;
-        return "pass";
-      }
-
+      // keyCode=229 is always IME plumbing, even when the key name is
+      // "Process"/"Unidentified" (multi-char commit) and isComposing is false
+      // after compositionend. Letting it reach xterm arms
+      // _handleAnyTextareaChanges, whose deferred textarea diff re-emits the
+      // committed text — the source of "dockdock" after switching IMEs.
       if (sample.keyCode === 229) {
-        // Do not let xterm arm _keyDownSeen or start its deferred textarea
-        // diff. The matching insertText is emitted exactly once by input().
+        if (sample.ctrlKey || sample.metaKey || sample.altKey) return "pass";
+        if (composing) {
+          imeKeydownDuringComposition = true;
+          // During composition xterm's CompositionHelper ignores these too;
+          // pass through to preserve existing composition semantics (xterm
+          // won't start a textarea diff while composing).
+          return "pass";
+        }
         if (imeKeydownAfterInputExpected) imeKeydownAfterInputExpected = false;
         else imeKeydownBeforeInput = true;
         normalKeydown = undefined;
         return "suppress";
       }
+
+      const key = directKey(sample);
+      if (!key || composing) return "pass";
 
       // A normal keyboard event reaches xterm first and xterm emits it from
       // keydown. Remember it so the following DOM input event is not emitted
@@ -117,15 +125,11 @@ export function createWebkitInputController(): WebkitInputController {
       // flushing the textarea diff from the commit.
       if (sample.at - compositionEndedAt <= COMPOSITION_SETTLE_MS) return undefined;
 
-      // Extended post-composition suppression, but ONLY when the input is
-      // preceded by a keyCode=229 keydown that arrived during composition.
-      // That pattern signals an IME commit whose text xterm already emitted
-      // through onData — suppressing avoids double-typing when switching
-      // from a CJK IME back to English mid-word.
-      if (
-        sample.at - compositionEndedAt <= POST_COMPOSITION_SUPPRESS_MS &&
-        imeKeydownDuringComposition
-      ) {
+      // A real IME commit just ended: xterm's compositionend handler emits the
+      // committed text exactly once via onData. Any insertText events that
+      // arrive while the IME is still settling (e.g. ASCII characters for
+      // "dock" re-delivered after switching back to English) are duplicates.
+      if (imeKeydownDuringComposition && sample.at - compositionEndedAt <= POST_COMPOSITION_SUPPRESS_MS) {
         imeKeydownBeforeInput = false;
         normalKeydown = undefined;
         return undefined;
@@ -164,10 +168,15 @@ export function createWebkitInputController(): WebkitInputController {
     },
 
     shouldSuppressXtermInput(at) {
+      if (composing) return true;
       return (
         at - compositionEndedAt <= POST_COMPOSITION_SUPPRESS_MS &&
         imeKeydownDuringComposition
       );
+    },
+
+    isPastCompositionSettle(at) {
+      return at - compositionEndedAt > COMPOSITION_SETTLE_MS * 2;
     },
   };
 }
@@ -228,7 +237,10 @@ export function installMacWebkitInputFallback(options: {
     // textarea diff fire again would cause double-typing.
     if (controller.shouldSuppressXtermInput(event.timeStamp)) {
       event.stopImmediatePropagation();
-      textarea.value = "";
+      // Never clear the textarea inside the settle window: xterm's
+      // compositionend timer reads it asynchronously to emit the committed
+      // text. Clear only stale text after that timer has run.
+      if (!event.isComposing && controller.isPastCompositionSettle(event.timeStamp)) textarea.value = "";
     }
   };
 

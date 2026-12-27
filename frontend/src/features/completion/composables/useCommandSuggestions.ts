@@ -25,6 +25,8 @@ export function useCommandSuggestions(options: {
   commandRunning: Ref<boolean>;
   isTerminalTransferBusy: () => boolean;
   commandHistory: Ref<string[]>;
+  /** 命令 → 使用次数（可选）：高频历史命令排序加分。 */
+  commandHistoryCounts?: Ref<Record<string, number>>;
   quickCommands: Ref<QuickCommand[]>;
   suggestionsEnabledState: Ref<boolean>;
   suggestionMinCharsState: Ref<number>;
@@ -50,7 +52,7 @@ export function useCommandSuggestions(options: {
    *  不开建议/补全浮层。 */
   isInteractivePromptPending: () => boolean;
 }) {
-  const { terminal: terminalGet, terminalCwd, getTerminalHost, sendTerminalBytes, getPendingTerminalInput, setPendingTerminalInput, commandRunning, isTerminalTransferBusy, commandHistory, quickCommands, suggestionsEnabledState, suggestionMinCharsState, suggestionMaxCharsState, session, getSessionId, getLocalSessionId, persistCommandHistory, isHistoryPanelOpen, syncHistoryPanelAnchor, updateHistoryPanelFilter, pushTerminalCommandHistory, inlineGhostActive, isInteractivePromptPending } = options;
+  const { terminal: terminalGet, terminalCwd, getTerminalHost, sendTerminalBytes, getPendingTerminalInput, setPendingTerminalInput, commandRunning, isTerminalTransferBusy, commandHistory, commandHistoryCounts, quickCommands, suggestionsEnabledState, suggestionMinCharsState, suggestionMaxCharsState, session, getSessionId, getLocalSessionId, persistCommandHistory, isHistoryPanelOpen, syncHistoryPanelAnchor, updateHistoryPanelFilter, pushTerminalCommandHistory, inlineGhostActive, isInteractivePromptPending } = options;
 
 // 命令输入建议浮层（P1-1）运行时状态：条目/选中项/光标锚点与抑制门锁存。
 // 开关与长度上下限的权威值在上方 suggestions*State（sidecar 偏好）。
@@ -160,7 +162,7 @@ const suggestionBlocklist = ref(loadSuggestionBlocklist());
 function runSuggestionSearch(query: string): CommandSuggestion[] {
   const bounds = suggestionSearchBounds();
   const blocklisted = new Set(suggestionBlocklist.value);
-  return searchCommands(query, { history: commandHistory.value, quickCommands: quickCommands.value }, { ...bounds, limit: 12 })
+  return searchCommands(query, { history: commandHistory.value, quickCommands: quickCommands.value, historyCounts: commandHistoryCounts?.value }, { ...bounds, limit: 12 })
     .filter((item) => !blocklisted.has(item.command));
 }
 

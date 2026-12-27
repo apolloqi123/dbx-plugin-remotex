@@ -28,7 +28,7 @@ type Deps = InstallWorkbenchCoreResult & InstallWorkbenchTerminalResult & { late
 export function installWorkbenchPrefs(deps: Deps) {
   const {
   TRANSFER_CONCURRENCY_KEY, TRANSFER_DOWNLOAD_LIMIT_KEY, TRANSFER_DUPLICATE_KEY, TRANSFER_MAX_ACTIVE_KEY, appearance, commandHistory,
-  commandHistoryMeta, commandHistoryTimes, commandRunning, connection, connectionId, downloadConflictState,
+  commandHistoryCounts, commandHistoryMeta, commandHistoryTimes, commandRunning, connection, connectionId, downloadConflictState,
   downloadDirState, downloadUseDefaultState, fitTerminalDimensions, isRdpMode, loadRemoteShellHistory, loadTransferConcurrency,
   loadTransferDownloadLimit, loadTransferDuplicatePolicy, loadTransferMaxActive, localDownloadDir, persistCommandHistory, persistTransferConcurrency,
   persistTransferDownloadLimit, persistTransferDuplicatePolicy, persistTransferMaxActive, pushTerminalCommandHistory, quickCommands, readEchoTextBeforeCursor,
@@ -83,7 +83,7 @@ export function installWorkbenchPrefs(deps: Deps) {
     },
     commandRunning,
     isTerminalTransferBusy: () => late.terminalTransferBusy.value,
-    terminalCwd, commandHistory, quickCommands,
+    terminalCwd, commandHistory, commandHistoryCounts, quickCommands,
     suggestionsEnabledState, suggestionMinCharsState, suggestionMaxCharsState,
     session,
     getSessionId: () => session.value?.sessionId ?? localSession.value?.sessionId ?? serialSession.value?.sessionId ?? "",
@@ -131,6 +131,7 @@ export function installWorkbenchPrefs(deps: Deps) {
     commandHistory: () => commandHistory.value,
     commandHistoryTimes: () => commandHistoryTimes.value,
     commandHistoryMeta: () => commandHistoryMeta.value,
+    commandHistoryCounts: () => commandHistoryCounts.value,
     getPendingTerminalInput: () => M.pendingTerminalInput,
     getSessionId: () => session.value?.sessionId,
     isLocalMode: () => isLocalMode.value,

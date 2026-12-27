@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   commandInputAction,
+  isPersistableCommand,
+  pruneHistoryCountsBuckets,
+  recordHistoryCount,
+  sanitizeHistoryCountsBuckets,
+  trimHistoryCountsBuckets,
   mergeShellHistory,
   mergeShellHistoryEntries,
   parseShellHistoryEntries,
@@ -265,5 +270,23 @@ describe("configurable limit threading (issue #192)", () => {
     // shellLines 旧→新；合并后新命令靠前（["z", "c", "b", "a"]），截断丢最旧的 "a"。
     const merged = mergeShellHistory(["z"], ["a", "b", "c"], 3);
     expect(merged).toEqual(["z", "c", "b"]);
+  });
+});
+
+describe("history usage counts", () => {
+  it("records counts, sanitizes legacy buckets and trims to live rings", () => {
+    const counts = recordHistoryCount(recordHistoryCount({}, "ls"), "ls");
+    expect(counts).toEqual({ ls: 2 });
+    const buckets = sanitizeHistoryCountsBuckets({ c1: [{ c: "ls", n: 3 }, { c: "bad", n: 0 }] }, { legacyScope: "local" });
+    expect(buckets).toEqual({ c1: { ls: 3 } });
+    expect(pruneHistoryCountsBuckets(buckets, { c1: ["ls"] })).toEqual({ c1: [{ c: "ls", n: 3 }] });
+    expect(trimHistoryCountsBuckets(buckets, { c1: [] })).toEqual({});
+  });
+
+  it("persistable filter rejects credential-bearing commands", () => {
+    expect(isPersistableCommand("curl -H 'Authorization: Bearer abc' https://x")).toBe(false);
+    expect(isPersistableCommand("sshpass -p secret ssh root@h")).toBe(false);
+    expect(isPersistableCommand("psql postgres://u:p@host/db")).toBe(false);
+    expect(isPersistableCommand("docker ps -a")).toBe(true);
   });
 });

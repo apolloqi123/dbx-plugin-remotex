@@ -10,9 +10,9 @@ import type { HistoryPanelEntry } from "../lib/panels/historyPanel";
 
 const NOW = Date.now();
 const entries: HistoryPanelEntry[] = [
-  { command: "kubectl get pods -n prod", ts: NOW - 120_000, durationMs: 4_200, exitCode: 0 },
-  { command: "tail -f /var/log/syslog", ts: NOW - 3 * 3_600_000, durationMs: null, exitCode: null },
-  { command: "git status", ts: null, durationMs: null, exitCode: null },
+  { command: "kubectl get pods -n prod", ts: NOW - 120_000, durationMs: 4_200, exitCode: 0, count: 8 },
+  { command: "tail -f /var/log/syslog", ts: NOW - 3 * 3_600_000, durationMs: null, exitCode: null, count: 0 },
+  { command: "git status", ts: null, durationMs: null, exitCode: null, count: 1 },
 ];
 const anchor = { x: 40, y: 300, cellHeight: 17, cellWidth: 8 };
 
@@ -165,5 +165,12 @@ describe("TerminalHistoryPanel", () => {
     const wrapper = mountPanel();
     await wrapper.find(".terminal-history-search-input").trigger("keydown", { key: "ArrowDown" });
     expect(wrapper.emitted("panel-key")?.[0]?.[0]).toBeInstanceOf(KeyboardEvent);
+  });
+});
+
+describe("history usage count badge", () => {
+  it("shows a count badge only for commands used more than once", () => {
+    const wrapper = mountPanel();
+    expect(wrapper.findAll(".terminal-history-count").map((el) => el.text())).toEqual(["×8"]);
   });
 });

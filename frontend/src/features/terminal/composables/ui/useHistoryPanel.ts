@@ -23,6 +23,7 @@ export function useHistoryPanel(options: {
   commandHistory: () => readonly string[];
   commandHistoryTimes: () => Readonly<Record<string, number>>;
   commandHistoryMeta: () => Readonly<Record<string, HistoryMetaRow>>;
+  commandHistoryCounts?: () => Readonly<Record<string, number>>;
   getPendingTerminalInput: () => string;
   getSessionId: () => string | undefined;
   isLocalMode: () => boolean;
@@ -47,6 +48,7 @@ export function useHistoryPanel(options: {
     commandHistory,
     commandHistoryTimes,
     commandHistoryMeta,
+    commandHistoryCounts,
     getPendingTerminalInput,
     getSessionId,
     isLocalMode,
@@ -127,7 +129,7 @@ export function useHistoryPanel(options: {
     // 一次;loadRemoteShellHistory 按会话去重,成功过即跳过。
     const panelSessionId = getSessionId();
     if (panelSessionId && !isLocalMode()) void loadRemoteShellHistory(panelSessionId);
-    const next = decorateHistoryEntries(filterHistoryEntries(commandHistory(), ""), commandHistoryTimes(), commandHistoryMeta());
+    const next = decorateHistoryEntries(filterHistoryEntries(commandHistory(), "", undefined, commandHistoryCounts?.() ?? {}), commandHistoryTimes(), commandHistoryMeta(), commandHistoryCounts?.() ?? {});
     historyPanelEntries.value = next;
     // shell ↑ 语义:初始高亮最底部(最新执行的命令),↑ 一直往上翻更旧的;
     // 打开即回填——按下 ↑ 的瞬间输入行就出现最新一条,与 shell 完全一致。
@@ -189,7 +191,7 @@ export function useHistoryPanel(options: {
    *  面板管)。 */
   function updateHistoryPanelFilter(syncLine = false) {
     if (!historyPanelOpen.value) return;
-    const next = decorateHistoryEntries(filterHistoryEntries(commandHistory(), historyPanelQuery.value), commandHistoryTimes(), commandHistoryMeta());
+    const next = decorateHistoryEntries(filterHistoryEntries(commandHistory(), historyPanelQuery.value, undefined, commandHistoryCounts?.() ?? {}), commandHistoryTimes(), commandHistoryMeta(), commandHistoryCounts?.() ?? {});
     historyPanelEntries.value = next;
     historyPanelActiveIndex.value = clampHistoryPanelIndex(next.length - 1, next.length);
     historyPanelAnchor.value = readTerminalSuggestionAnchor();
@@ -203,7 +205,7 @@ export function useHistoryPanel(options: {
     if (!historyPanelOpen.value) return;
     const hadEntries = historyPanelEntries.value.length > 0;
     const activeCommand = historyPanelEntries.value[historyPanelActiveIndex.value]?.command;
-    const next = decorateHistoryEntries(filterHistoryEntries(commandHistory(), historyPanelQuery.value), commandHistoryTimes(), commandHistoryMeta());
+    const next = decorateHistoryEntries(filterHistoryEntries(commandHistory(), historyPanelQuery.value, undefined, commandHistoryCounts?.() ?? {}), commandHistoryTimes(), commandHistoryMeta(), commandHistoryCounts?.() ?? {});
     historyPanelEntries.value = next;
     const kept = activeCommand ? next.findIndex((entry) => entry.command === activeCommand) : -1;
     historyPanelActiveIndex.value = clampHistoryPanelIndex(kept >= 0 ? kept : next.length - 1, next.length);
@@ -228,7 +230,7 @@ export function useHistoryPanel(options: {
   function startHistoryWatch() {
     stopHistoryWatch?.();
     stopHistoryWatch = watch(
-      [() => commandHistory(), () => commandHistoryTimes(), () => commandHistoryMeta()],
+      [() => commandHistory(), () => commandHistoryTimes(), () => commandHistoryMeta(), () => commandHistoryCounts?.() ?? {}],
       () => refreshHistoryPanelEntries(),
       { flush: "sync" },
     );
