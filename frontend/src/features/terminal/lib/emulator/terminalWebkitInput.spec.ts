@@ -159,3 +159,59 @@ describe("IME commit duplication regression (dockdock)", () => {
     expect(controller.isPastCompositionSettle(40)).toBe(true);
   });
 });
+
+describe("Caps Lock mid-composition regression", () => {
+  it("suppresses Caps Lock keydown during composition without emitting the pre-edit", () => {
+    const controller = createWebkitInputController();
+    controller.compositionStart();
+    // Pinyin pre-edit keystrokes: nothing may reach the PTY.
+    expect(controller.keydown(keydown("n", 229, 10, true))).toBe("pass");
+    expect(controller.input(input("n", 11, true))).toBeUndefined();
+
+    // xterm's CompositionHelper finalizes any unrecognised keydown (keyCode 20
+    // is special-cased upstream, but macOS WKWebView can report CapsLock as
+    // "Process"/keyCode 229 or with code "CapsLock" only).
+    expect(controller.keydown(keydown("CapsLock", 20, 20, true))).toBe("suppress");
+    expect(controller.keydown({ ...keydown("Unidentified", 57, 22, true), code: "CapsLock" })).toBe("suppress");
+    expect(controller.keydown({ ...keydown("Unidentified", 0, 23, true), code: "CapsLock" })).toBe("suppress");
+
+    // Pre-edit stays in the textarea; the adapter never emits intermediate chars.
+    expect(controller.input(input("ni", 24, true))).toBeUndefined();
+    expect(controller.shouldSuppressXtermInput(25)).toBe(true);
+  });
+
+  it("suppresses Caps Lock keydown in the post-commit window, then passes it", () => {
+    const controller = createWebkitInputController();
+    controller.compositionStart();
+    expect(controller.keydown(keydown("CapsLock", 20, 15, true))).toBe("suppress");
+    controller.compositionEnd(20);
+
+    // A stray Caps Lock keydown right after compositionend would re-enter
+    // xterm's composition helper while _isSendingComposition is true.
+    expect(controller.keydown(keydown("CapsLock", 20, 30))).toBe("suppress");
+    expect(controller.keydown(keydown("CapsLock", 20, 99))).toBe("suppress");
+
+    // Outside the window, lock keys go back to xterm's normal path.
+    expect(controller.keydown(keydown("CapsLock", 20, 150))).toBe("pass");
+  });
+
+  it("still emits a genuine IME commit exactly once after Caps Lock is pressed", () => {
+    const controller = createWebkitInputController();
+    controller.compositionStart();
+    expect(controller.keydown(keydown("n", 229, 9, true))).toBe("pass");
+    expect(controller.input(input("ni", 10, true))).toBeUndefined();
+    expect(controller.keydown(keydown("CapsLock", 20, 15, true))).toBe("suppress");
+    // IME genuinely commits (compositionend) once the composition is broken.
+    controller.compositionEnd(20);
+    // The committed text is emitted by xterm's compositionend timer, never by
+    // the adapter; the adapter does not re-emit the commit.
+    expect(controller.input(input("你", 25))).toBeUndefined();
+    expect(controller.shouldSuppressXtermInput(25)).toBe(true);
+    // Within the settle window, xterm's own input processing is suppressed so
+    // the committed text is not doubled.
+    expect(controller.input(input("n", 30))).toBeUndefined();
+    // Typing resumes normally after the window.
+    expect(controller.keydown(keydown("a", 65, 200))).toBe("pass");
+    expect(controller.input(input("a", 201))).toBeUndefined();
+  });
+});

@@ -12,6 +12,7 @@ export type WebkitKeydownDecision = "pass" | "suppress";
 
 export interface WebkitKeydownSample {
   key: string;
+  code?: string;
   keyCode: number;
   ctrlKey: boolean;
   metaKey: boolean;
@@ -52,6 +53,32 @@ const COMPOSITION_SETTLE_MS = 5;
  */
 const POST_COMPOSITION_SUPPRESS_MS = 80;
 
+/**
+ * Caps Lock / Num Lock / Scroll Lock keydowns. xterm's CompositionHelper
+ * cancels an active composition on any keydown it doesn't recognize (it only
+ * special-cases keyCode 20/229 and the 16/17/18 modifiers). Some macOS builds
+ * report CapsLock with keyCode 57 (the macOS virtual key code) or as
+ * Process/Unidentified rather than keyCode 20, so the recognizer matches the
+ * key name, code and keyCode. Without this, pressing Caps Lock mid-composition
+ * synchronously finalizes the pinyin pre-edit and sends the unfinished text to
+ * the PTY, then emits the real commit again on compositionend (premature +
+ * duplicated input). Lock keys never produce terminal bytes, so keeping them
+ * away from xterm is safe.
+ */
+function isLockKey(sample: WebkitKeydownSample): boolean {
+  return (
+    sample.key === "CapsLock" ||
+    sample.key === "NumLock" ||
+    sample.key === "ScrollLock" ||
+    sample.code === "CapsLock" ||
+    sample.code === "NumLock" ||
+    sample.code === "ScrollLock" ||
+    sample.keyCode === 20 ||
+    sample.keyCode === 144 ||
+    sample.keyCode === 145
+  );
+}
+
 function directText(value: string | null): string | undefined {
   if (!value) return undefined;
   const normalized = value.replace(/\u00a0/g, " ");
@@ -86,6 +113,12 @@ export function createWebkitInputController(): WebkitInputController {
 
   return {
     keydown(sample) {
+      // Never let a lock key reach xterm while composing or during the
+      // post-commit settle window: xterm would finalize the composition early
+      // and re-emit the half-typed pre-edit alongside the real commit.
+      if (isLockKey(sample) && (composing || sample.at - compositionEndedAt <= POST_COMPOSITION_SUPPRESS_MS)) {
+        return "suppress";
+      }
       // keyCode=229 is always IME plumbing, even when the key name is
       // "Process"/"Unidentified" (multi-char commit) and isComposing is false
       // after compositionend. Letting it reach xterm arms
@@ -204,6 +237,7 @@ export function installMacWebkitInputFallback(options: {
     if (options.terminal.options.screenReaderMode) return;
     const decision = controller.keydown({
       key: event.key,
+      code: event.code,
       keyCode: event.keyCode,
       ctrlKey: event.ctrlKey,
       metaKey: event.metaKey,

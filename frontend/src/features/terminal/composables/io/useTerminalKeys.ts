@@ -84,6 +84,21 @@ export interface TerminalKeysOptions {
   isPromptHintsVisible: () => boolean;
 }
 
+/** 锁定键（Caps Lock / Num Lock / Scroll Lock）：不产生终端字节，永远留给系统。 */
+export function isLockKeyEvent(event: Pick<KeyboardEvent, "key" | "keyCode"> & { code?: string }): boolean {
+  return (
+    event.key === "CapsLock" ||
+    event.key === "NumLock" ||
+    event.key === "ScrollLock" ||
+    event.code === "CapsLock" ||
+    event.code === "NumLock" ||
+    event.code === "ScrollLock" ||
+    event.keyCode === 20 ||
+    event.keyCode === 144 ||
+    event.keyCode === 145
+  );
+}
+
 export function useTerminalKeys(options: TerminalKeysOptions) {
   const {
     terminalMenuOpen,
@@ -155,6 +170,12 @@ function handleTerminalKey(event: KeyboardEvent) {
   };
   // IME 组合中不出 ghost（组合文本尚未落行；提交后的 onData 会重算）。
   if (event.isComposing || event.keyCode === 229) hideGhostSuggestion();
+  // 锁定键（Caps Lock/Num Lock/Scroll Lock）不产生终端字节，绝不交给 xterm：
+  // xterm 的 CompositionHelper 在组合期间遇到未特判的 keydown 会同步
+  // finalize 组合，把尚未上屏的拼音预输入提前发往 PTY，随后 compositionend
+  // 再发一次——正是中文输入法按 Caps Lock 时的「提前发送/重复输入」。
+  // 返回 false 只让 xterm 跳过，不 preventDefault（大小写锁定照常生效）。
+  if (isLockKeyEvent(event)) return false;
   // ghost 逐词接受（Ctrl+→ / Ctrl+Shift+→，macOS / Windows·Linux 同收；
   // Warp word-accept）：只注入剩余文本的首个「空白串 + 词」块。#138 批 2 起
   // 与结构化补全菜单同屏共存——菜单只占用 ↑↓/Tab/Esc，带修饰的 → 归 ghost。
