@@ -20,7 +20,7 @@
   "source": "https://github.com/apolloqi123/dbx-plugin-remotex",
   "homepage": "https://github.com/apolloqi123/dbx-plugin-remotex",
   "license": "MIT",
-  "releaseNotes": "Adds the built-in AI assistant side panel with three permission modes, approval cards, local agent support, @ file/skill context and / commands, plus terminal failed-command troubleshooting with output redaction and replies that follow the DBX UI language. Adds a one-time onboarding guide on first connection. Docker panel now includes Images, Volumes and Networks tabs with search, and SFTP rows prioritize filenames with hover-expanded metadata.",
+  "releaseNotes": "Fixes Chinese IME input in the terminal: pressing Caps Lock (or any other non-IME key) while pinyin pre-edit is composing no longer leaks or duplicates the text, e.g. dock → dockdock. Also fixes duplicate commits after IME switches in main and split terminals, keeps the terminal bottom row clear of the command marker and AI fix bar, ranks command suggestions/history by usage, adds a no-session home page, redesigns the AI assistant empty state and composer toolbar with an IME-safe Enter and a 15-minute inactivity timeout, adds RDP scale factor, RDP/VNC IME-safe input and a VNC view-only mode.",
   "localizations": {
     "zh-CN": {
       "name": "终端远程X",

@@ -4,6 +4,18 @@
 
 This file records user-facing changes for RemoteX.
 
+## [0.1.9] — 2026-12-28
+
+- 修复 macOS 中文输入法（简体拼音等）组合中途按 Caps Lock 导致的预输入提前发送 / 重复输入（如 `dock` → `dockdock`）：组合期间吞掉所有非 229 的普通 keydown（Caps Lock、功能键、Esc 等），不再让 xterm 同步提交未上屏的拼音；同时识别 WKWebView 用 macOS 虚拟键码 57 上报的 Caps Lock，大小写切换照常生效。
+- 修复终端中文输入法提交后（切换中英文、提交候选词）的重复输入（`dockdock`），覆盖主终端与分屏终端。
+- 终端底部不再被命令状态行 / AI 排查条遮挡：命令行标记与 AI 修复条改为独立布局行，始终为终端视口预留高度。
+- 智能建议与命令历史按使用频次排序，历史面板显示使用次数；持久化历史进一步收紧敏感信息过滤。
+- 新增无会话首页：欢迎区、快捷操作（本地终端、新建连接指引、设置）、SSH/RDP/VNC/Telnet 快速连接表单以及已保存/最近连接列表。
+- AI 助手空状态与输入框工具栏重设计：空状态更简洁，工具栏通过容器查询在窄面板下自适应；输入法组合中的回车不再误发送消息或误选 `/` 命令；模型回复超时改为 15 分钟无输出/无进展的停滞超时。
+- 远程桌面：RDP 支持 100%–500% 缩放因子；RDP/VNC 画布输入法组合安全（候选回车不再发往远端）；VNC 新增只读观赏模式。
+
+**Fixes Chinese IME input in terminal: pressing Caps Lock or any other non-IME key while pinyin pre-edit is composing no longer leaks or duplicates the text (e.g. dock → dockdock), including WKWebView's macOS virtual key code 57 shape; also fixes duplicate commits after IME switches in main and split terminals. The terminal viewport is no longer occluded by the command marker / AI fix bar. Command suggestions and history are ranked by usage with count badges and stricter secret filtering. Adds a no-session home page with quick actions, quick connect and recent connections. Redesigns the AI assistant empty state and composer toolbar and makes Enter during IME composition safe; model replies use a 15-minute inactivity timeout. RDP gains a 100–500% scale factor, RDP/VNC handle IME composition safely and VNC adds view-only mode.**
+
 ## [0.1.8] — 2026-12-17
 
 - 新增内置 AI 助手侧栏：支持只读 / 受限 / 完全访问三档执行权限、命令审批卡片与「记住此连接」、审批后立即显示执行中反馈、历史会话、DBX 模型与本机 Agent（ACP）选择、`@` 文件与本地 Skill、`/` 命令、消息复制/重试与 Markdown 展示；命令在当前工作台会话（SSH 或本地 Shell）执行并写入审计日志。

@@ -3,7 +3,7 @@
   "manifest_version": 1,
   "id": "io.dbx.remotex",
   "name": "RemoteX",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "publisher": "apolloqi",
   "description": "Support SSH, Telnet, VNC, RDP, serial and local shell, plus AI assistant, SFTP management, Docker panel, host monitoring, command management and more — a unified DBX terminal and remote desktop workbench.",
   "source": "https://github.com/apolloqi123/dbx-plugin-remotex",
