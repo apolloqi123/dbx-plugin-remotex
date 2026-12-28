@@ -769,11 +769,24 @@ async fn read_only_drops_input_but_always_allows_release_all() {
     }
 
     runtime
-        .input(&session_id, VncInputEvent::Key { keysym: 0x61, pressed: true })
+        .input(
+            &session_id,
+            VncInputEvent::Key {
+                keysym: 0x61,
+                pressed: true,
+            },
+        )
         .await
         .expect("dropped input");
     runtime
-        .input(&session_id, VncInputEvent::Pointer { x: 1, y: 2, button_mask: 1 })
+        .input(
+            &session_id,
+            VncInputEvent::Pointer {
+                x: 1,
+                y: 2,
+                button_mask: 1,
+            },
+        )
         .await
         .expect("dropped pointer");
     assert!(receiver.try_recv().is_err());
@@ -793,7 +806,13 @@ async fn read_only_drops_input_but_always_allows_release_all() {
         .expect("disable read-only");
     assert_eq!(response["readOnly"], false);
     runtime
-        .input(&session_id, VncInputEvent::Key { keysym: 0x61, pressed: true })
+        .input(
+            &session_id,
+            VncInputEvent::Key {
+                keysym: 0x61,
+                pressed: true,
+            },
+        )
         .await
         .expect("input forwarded after disabling");
     match receiver.recv().await.expect("key command") {

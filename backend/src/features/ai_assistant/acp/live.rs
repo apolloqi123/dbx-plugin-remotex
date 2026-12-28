@@ -338,8 +338,12 @@ pub(super) async fn read_response(
     notifications: &mut Vec<Value>,
 ) -> Result<Value, String> {
     let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
-    let timeout_error =
-        || format!("timed out waiting for the agent after {}s", HANDSHAKE_TIMEOUT.as_secs());
+    let timeout_error = || {
+        format!(
+            "timed out waiting for the agent after {}s",
+            HANDSHAKE_TIMEOUT.as_secs()
+        )
+    };
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {

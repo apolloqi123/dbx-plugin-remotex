@@ -8,15 +8,15 @@ import AiAssistantPanel from "./AiAssistantPanel.vue";
 import { resetAiEntryIntro } from "../lib/onboarding";
 import { AI_GUIDE_STORE_KEY } from "../lib/panelStore";
 import { pluginStore } from "../../../shared/lib/pluginStore";
+// @ts-ignore — Node 内建类型未在 frontend tsconfig 的 types 中引入（仅 vite/client）。
 import { readFileSync } from "node:fs";
+// @ts-ignore — 同上。
 import { resolve } from "node:path";
 import composerSource from "./AiComposer.vue?raw";
 
 // happy-dom 下 import.meta.url 不是 file: 协议，按仓库的 frontend 工作目录读取样式源码。
-const emptyStateCss = readFileSync(
-  resolve(process.cwd(), "src/features/aiAssistant/components/aiEmptyState.css"),
-  "utf8",
-);
+// @ts-ignore — process 来自 Node 全局类型，未在 tsconfig types 中引入。
+const emptyStateCss = readFileSync(resolve(process.cwd(), "src/features/aiAssistant/components/aiEmptyState.css"), "utf8");
 
 const target = { sessionId: "s1", target: "ssh", readOnly: false, connectionId: "c1" } as const;
 

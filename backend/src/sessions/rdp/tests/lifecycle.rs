@@ -87,7 +87,11 @@ async fn resize_queues_a_live_command_without_restarting_the_generation() {
         .expect("live resize");
     assert_eq!(response["live"], true);
     match command_receiver.recv().await.expect("resize command") {
-        RdpCommand::Resize { width, height, scale_factor } => {
+        RdpCommand::Resize {
+            width,
+            height,
+            scale_factor,
+        } => {
             assert_eq!((width, height, scale_factor), (1600, 900, 100));
         }
         _ => panic!("expected a live resize command"),
@@ -152,9 +156,17 @@ async fn idempotent_start_reports_the_stored_scale_factor() {
     let seeded_id = uuid::Uuid::new_v4().to_string();
     let entry = test_session_entry("w-scale", None, "10.255.255.1", data_dir.path());
     entry.scale_factor.store(150, Ordering::Release);
-    runtime.sessions.write().await.insert(seeded_id.clone(), entry);
+    runtime
+        .sessions
+        .write()
+        .await
+        .insert(seeded_id.clone(), entry);
     let started = runtime
-        .start(idempotent_start_request("w-scale", "10.255.255.1"), test_emitter(), data_dir.path())
+        .start(
+            idempotent_start_request("w-scale", "10.255.255.1"),
+            test_emitter(),
+            data_dir.path(),
+        )
         .await
         .expect("idempotent start");
     assert_eq!(started["sessionId"].as_str(), Some(seeded_id.as_str()));
@@ -183,7 +195,11 @@ async fn resize_updates_and_forwards_the_scale_factor() {
     assert_eq!(response["scaleFactor"].as_u64(), Some(175));
     assert_eq!(entry.scale_factor.load(Ordering::Acquire), 175);
     match command_receiver.recv().await.expect("resize command") {
-        RdpCommand::Resize { width, height, scale_factor } => {
+        RdpCommand::Resize {
+            width,
+            height,
+            scale_factor,
+        } => {
             assert_eq!((width, height, scale_factor), (1280, 800, 175));
         }
         _ => panic!("expected a live resize command"),
@@ -196,7 +212,11 @@ async fn resize_updates_and_forwards_the_scale_factor() {
         .expect("resize keeps scale factor");
     assert_eq!(response["scaleFactor"].as_u64(), Some(175));
     match command_receiver.recv().await.expect("resize command") {
-        RdpCommand::Resize { width, height, scale_factor } => {
+        RdpCommand::Resize {
+            width,
+            height,
+            scale_factor,
+        } => {
             assert_eq!((width, height, scale_factor), (1400, 900, 175));
         }
         _ => panic!("expected a live resize command"),
@@ -239,5 +259,8 @@ fn desktop_scale_factor_gate_accepts_100_to_500() {
     assert!(validate_desktop_scale_factor(99).is_err());
     assert!(validate_desktop_scale_factor(501).is_err());
     assert_eq!(crate::sessions::rdp::wire::resolve_scale_factor(None), 100);
-    assert_eq!(crate::sessions::rdp::wire::resolve_scale_factor(Some(150)), 150);
+    assert_eq!(
+        crate::sessions::rdp::wire::resolve_scale_factor(Some(150)),
+        150
+    );
 }

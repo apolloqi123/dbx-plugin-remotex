@@ -142,7 +142,9 @@ impl VncSessionRuntime {
         entry.read_only.store(read_only, Ordering::Release);
         if read_only {
             if let Some(sender) = entry.command_sender.lock().await.clone() {
-                let _ = sender.send(VncCommand::Input(VncInputEvent::ReleaseAll)).await;
+                let _ = sender
+                    .send(VncCommand::Input(VncInputEvent::ReleaseAll))
+                    .await;
             }
         }
         Ok(json!({

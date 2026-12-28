@@ -12,9 +12,18 @@ fn stall_timeout_is_a_long_inactivity_window_not_a_turn_cap() {
     assert_eq!(ACP_STALL_TIMEOUT.as_secs(), 15 * 60);
     let timer = StallTimer::new(ACP_STALL_TIMEOUT);
     let error = timer.stall_error();
-    assert!(error.contains("timed out"), "error must say timeout: {error}");
-    assert!(error.contains("no response or progress"), "error must say why: {error}");
-    assert!(error.contains("900s"), "error must include the window: {error}");
+    assert!(
+        error.contains("timed out"),
+        "error must say timeout: {error}"
+    );
+    assert!(
+        error.contains("no response or progress"),
+        "error must say why: {error}"
+    );
+    assert!(
+        error.contains("900s"),
+        "error must include the window: {error}"
+    );
 }
 
 #[tokio::test]
