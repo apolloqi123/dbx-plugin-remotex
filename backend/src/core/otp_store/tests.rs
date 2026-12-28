@@ -327,19 +327,23 @@ fn take_window_code_blocks_replay_within_step_and_rotates_next_step() {
     // 防重放断言偶发失败。本用例的 entry/key 为本用例独有,进程内无别的
     // 用例会写同键,清缓存没有必要。
     let key = b"12345678901234567890";
-    let first = take_window_code("e1", key, OtpAlgorithm::Sha1, 6, 30, 100).unwrap();
+    // 每次运行生成独占 entry id：共享缓存的过期清理会按真实墙钟时间
+    // retain，并发用例若用固定 id 可能把这里的标记提前清掉（或反过来）。
+    let entry = format!("e1-{}", uuid::Uuid::new_v4());
+    let other = format!("e2-{}", uuid::Uuid::new_v4());
+    let first = take_window_code(&entry, key, OtpAlgorithm::Sha1, 6, 30, 100).unwrap();
     assert_eq!(first.code.len(), 6);
     assert_eq!(first.remaining_secs, 30 - 100 % 30);
     // 同窗口第二次取码被拒，并给出等待秒数。
-    let used = take_window_code("e1", key, OtpAlgorithm::Sha1, 6, 30, 100).unwrap_err();
+    let used = take_window_code(&entry, key, OtpAlgorithm::Sha1, 6, 30, 100).unwrap_err();
     assert_eq!(used.remaining_secs, first.remaining_secs);
     // 同窗口稍后仍拒。
-    assert!(take_window_code("e1", key, OtpAlgorithm::Sha1, 6, 30, 110).is_err());
+    assert!(take_window_code(&entry, key, OtpAlgorithm::Sha1, 6, 30, 110).is_err());
     // 下一窗口放行，且码刷新（remaining = period - now % period = 20）。
-    let second = take_window_code("e1", key, OtpAlgorithm::Sha1, 6, 30, 130).unwrap();
+    let second = take_window_code(&entry, key, OtpAlgorithm::Sha1, 6, 30, 130).unwrap();
     assert_eq!(second.remaining_secs, 20);
     // 不同条目互不影响。
-    assert!(take_window_code("e2", key, OtpAlgorithm::Sha1, 6, 30, 100).is_ok());
+    assert!(take_window_code(&other, key, OtpAlgorithm::Sha1, 6, 30, 100).is_ok());
 }
 
 #[test]
